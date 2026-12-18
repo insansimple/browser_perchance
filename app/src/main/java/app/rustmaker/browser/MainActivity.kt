@@ -36,7 +36,6 @@ import android.view.View
 import android.view.ViewGroup
 import android.webkit.CookieManager
 import android.webkit.DownloadListener
-import android.webkit.FileChooserParams
 import android.webkit.SslErrorHandler
 import android.webkit.URLUtil
 import android.webkit.ValueCallback
@@ -216,7 +215,7 @@ class MainActivity : Activity() {
         override fun onShowFileChooser(
             webView: WebView,
             filePathCallback: ValueCallback<Array<Uri>>,
-            fileChooserParams: FileChooserParams
+            fileChooserParams: WebChromeClient.FileChooserParams
         ): Boolean {
             this@MainActivity.filePathCallback?.onReceiveValue(null)
             this@MainActivity.filePathCallback = filePathCallback
@@ -269,7 +268,7 @@ class MainActivity : Activity() {
 
             val transport = resultMsg.obj as? WebView.WebViewTransport ?: return false
             transport.webView = popupWebView
-            transport.sendToTarget()
+            resultMsg.sendToTarget()
             return true
         }
     }
@@ -464,7 +463,7 @@ class MainActivity : Activity() {
             mediaPlaybackRequiresUserGesture = false
             setSupportZoom(true)
             builtInZoomControls = true
-            displayBuiltInZoomControls = false
+            setDisplayZoomControls(false)
             javaScriptCanOpenWindowsAutomatically = true
             setSupportMultipleWindows(true)
             mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
