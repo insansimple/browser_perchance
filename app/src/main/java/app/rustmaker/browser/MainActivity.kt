@@ -558,7 +558,7 @@ class MainActivity : Activity() {
             setSupportZoom(false)
             javaScriptCanOpenWindowsAutomatically = true
             setSupportMultipleWindows(true)
-            userAgentString = "$userAgentString RustBrowser/1.1.1"
+            userAgentString = "$userAgentString RustBrowser/1.1.2"
         }
         webView.webViewClient = shellClient
         webView.webChromeClient = chromeClient
@@ -586,7 +586,7 @@ class MainActivity : Activity() {
             if (isAndroid26OrNewer()) {
                 safeBrowsingEnabled = true
             }
-            userAgentString = "$userAgentString RustBrowser/1.1.1"
+            userAgentString = "$userAgentString RustBrowser/1.1.2"
         }
         CookieManager.getInstance().setAcceptThirdPartyCookies(webView, true)
         mobileUserAgent = webView.settings.userAgentString
@@ -645,6 +645,21 @@ class MainActivity : Activity() {
                 if (top != null) externalTopCss = top
                 externalActive = false
                 applyLayout()
+            }
+            message.startsWith("rust-maker-shell:") -> {
+                // Shell mengatur tingginya sendiri (mis. diperluas sementara
+                // saat menu titik tiga / panel unduhan / overlay omnibox
+                // dibuka di atas situs eksternal). Konten eksternal hanya
+                // berganti bounds, tidak dimuat ulang.
+                if (externalActive) {
+                    val top = message.removePrefix("rust-maker-shell:").toDoubleOrNull()
+                    if (top != null) {
+                        val maxCss = (resources.displayMetrics.heightPixels / density)
+                            .toDouble().coerceAtLeast(48.0)
+                        externalTopCss = top.coerceIn(48.0, maxCss)
+                        applyLayout()
+                    }
+                }
             }
             message == "rust-maker-back" -> {
                 if (contentWebView.canGoBack()) contentWebView.goBack()

@@ -139,17 +139,23 @@ di-ignore: `*.keystore`, `*.jks`, `keystore.properties`, folder `signing/`).
 - Satu WebView konten dipakai bersama semua tab, jadi berpindah ke tab
   lain yang berisi situs eksternal akan memuat ulang halamannya
   (tab & riwayatnya tetap tersimpan).
-- Overlay omnibox dan panel unduhan berada di WebView shell; saat situs
-  eksternal aktif WebView shell setinggi toolbar sehingga overlay yang
-  menjorok ke bawah bisa terpotong.
+- Overlay omnibox, panel unduhan, dan menu titik tiga berada di WebView
+  shell; saat situs eksternal aktif WebView shell setinggi toolbar,
+  sehingga shell diperluas sementara (IPC `rust-maker-shell:`) sampai
+  bawah panel yang terbuka lalu dikembalikan setinggi toolbar. Konten
+  eksternal tidak dimuat ulang oleh perubahan bounds ini.
 - Daftar unduhan yang tersimpan hanya catatan unduhan dari host
   (file-nya sendiri tetap di folder Downloads; unduhan internal
   output/halaman selalu dibuat ulang dari halaman awal).
 
 ## Riwayat
 
+v1.1.2: perbaikan menu titik tiga (dan panel unduhan / overlay omnibox)
+tidak terlihat saat situs eksternal seperti google.com aktif — shell
+diperluas sementara selagi panel terbuka.
+
 Repo ini adalah kelanjutan dari versi desktop (Rust + WebView2) yang
 diarsipkan di branch `desktop-windows`. Nama aplikasi sebelumnya
-"Rust Maker Browser", sekarang **RustBrowser** (v1.1.1). ID aplikasi
+"Rust Maker Browser", sekarang **RustBrowser** (v1.1.2). ID aplikasi
 (`app.rustmaker.browser`) sengaja tidak diganti agar APK baru bisa
 mengupdate APK lama.

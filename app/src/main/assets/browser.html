@@ -85,7 +85,7 @@
   }
 
   .menuWrap { position:relative; flex:0 0 auto; }
-  .menuPanel { position:absolute; right:8px; top:calc(100% + 2px); z-index:45; width:min(300px, calc(100vw - 24px)); background:#2b2c2f; border-radius:14px; box-shadow:0 14px 38px rgba(0,0,0,.6); padding:6px; animation:overlayIn .16s ease; max-height:70vh; overflow-y:auto; }
+  .menuPanel { position:absolute; right:8px; top:calc(100% + 2px); z-index:45; width:min(300px, calc(100vw - 24px)); background:#2b2c2f; border-radius:14px; box-shadow:0 14px 38px rgba(0,0,0,.6); padding:6px; animation:overlayIn .16s ease; max-height:520px; overflow-y:auto; }
   .menuHead { font-size:13px; font-weight:700; color:#e8eaed; padding:8px 10px 6px; }
   .menuHead span { color:#f74c00; }
   .menuItem { display:flex; align-items:center; justify-content:space-between; gap:10px; width:100%; padding:9px 10px; border:none; border-radius:9px; background:transparent; color:#e8eaed; font-size:13px; text-align:left; cursor:pointer; font-family:inherit; }
@@ -154,7 +154,7 @@
     <button class="menuItem" id="menuClearDownloads"><span>Bersihkan daftar unduhan</span></button>
     <button class="menuItem" id="menuClearData"><span>Bersihkan riwayat &amp; bookmark</span></button>
     <button class="menuItem" id="menuCloseTabs"><span>Tutup semua tab</span></button>
-    <div class="menuAbout">RustBrowser 1.1.1 &bull; Android WebView<br>Tab, bookmark, riwayat &amp; unduhan tersimpan otomatis.</div>
+    <div class="menuAbout">RustBrowser 1.1.2 &bull; Android WebView<br>Tab, bookmark, riwayat &amp; unduhan tersimpan otomatis.</div>
   </div>
 </div>
 <iframe id="pageFrame" sandbox="allow-scripts allow-modals allow-downloads" title="Halaman web"></iframe>
@@ -292,6 +292,7 @@ var lastWinW = window.innerWidth || 1280;
 var lastWinH = window.innerHeight || 800;
 window.addEventListener('resize', function(){
   if(!externalActive){ lastWinW = window.innerWidth; lastWinH = window.innerHeight; }
+  refreshShellForOpenPanels();
 });
 function winSizeForHost(){
   // Saat eksternal aktif shell dikecilkan host setinggi toolbar, jadi
@@ -299,6 +300,53 @@ function winSizeForHost(){
   if(externalActive) return [Math.max(window.innerWidth || 0, lastWinW), Math.max(window.innerHeight || 0, lastWinH)];
   lastWinW = window.innerWidth; lastWinH = window.innerHeight;
   return [lastWinW, lastWinH];
+}
+// Saat situs eksternal aktif, host menyusutkan WebView shell setinggi
+// toolbarWrap. Panel yang menjorok ke bawah toolbar (menu titik tiga,
+// panel unduhan, overlay omnibox) berada di luar bounds shell sehingga
+// terpotong dan tidak terlihat. Karena itu shell diperluas sementara
+// sampai bawah panel, lalu dikembalikan setinggi toolbar saat panel
+// ditutup. Konten eksternal tidak dimuat ulang oleh perubahan ini.
+var lastShellTopSent = 0;
+function toolbarBottomCss(){
+  var tb = el('toolbarWrap');
+  return tb ? tb.getBoundingClientRect().bottom : 0;
+}
+function hostSetShellTop(cssTop){
+  if(!externalActive) return;
+  var top = Math.ceil(cssTop);
+  if(!top || Math.abs(top - lastShellTopSent) < 2) return;
+  lastShellTopSent = top;
+  try{ if(window.ipc && window.ipc.postMessage) window.ipc.postMessage('rust-maker-shell:' + top); }catch(e){}
+}
+function expandShellForPanel(panel){
+  if(!panel || !externalActive) return;
+  // Diukur sinkron: membaca rect langsung memaksa reflow, jadi panel yang
+  // baru ditampilkan tetap terukur benar tanpa menunggu frame animasi.
+  try{
+    if(panel.hidden) return;
+    if(panel.id === 'menuPanel'){
+      var avail = winSizeForHost()[1] - toolbarBottomCss() - 10;
+      panel.style.maxHeight = Math.max(140, Math.min(520, avail)) + 'px';
+    }
+    var bottom = panel.getBoundingClientRect().bottom;
+    var top = Math.ceil(Math.min(bottom + 12, winSizeForHost()[1]));
+    if(top > toolbarBottomCss()) hostSetShellTop(top);
+  }catch(e){}
+}
+function restoreShellToToolbar(){
+  if(!externalActive) return;
+  var mp = el('menuPanel');
+  if(mp && !mp.hidden){ expandShellForPanel(mp); return; }
+  hostSetShellTop(toolbarBottomCss());
+}
+function refreshShellForOpenPanels(){
+  if(!externalActive) return;
+  var mp = el('menuPanel'), dp = el('dlPanel');
+  if(mp && !mp.hidden) expandShellForPanel(mp);
+  else if(dp && !dp.hidden) expandShellForPanel(dp);
+  else if(overlayEl && !overlayEl.hidden) expandShellForPanel(overlayEl);
+  else restoreShellToToolbar();
 }
 var loadTimer = null;
 var loadListenerBound = false;
@@ -376,6 +424,7 @@ function setFrame(url){
       var top = el('toolbarWrap').getBoundingClientRect().bottom;
       var sz = winSizeForHost();
       window.ipc.postMessage('rust-maker-load:' + url + '|' + top + '|' + sz[0] + '|' + sz[1]);
+      lastShellTopSent = Math.ceil(top);
     } else {
       frame.removeAttribute('srcdoc');
       frame.src = 'https://' + url;
@@ -387,6 +436,7 @@ function setFrame(url){
     var sz2 = winSizeForHost();
     externalActive = false;
     window.ipc.postMessage('rust-maker-hide:' + top2 + '|' + sz2[0] + '|' + sz2[1]);
+    lastShellTopSent = 0;
   }
   frame.removeAttribute('src');
   if(p.path === '/' || p.path === ''){
@@ -579,6 +629,7 @@ function navigate(url, push){
   }
   t.url = target;
   overlayEl.hidden = true;
+  restoreShellToToolbar();
   renderActive();
 }
 function goBack(){
@@ -724,19 +775,20 @@ el('downloadBtn').addEventListener('click', function(e){
   e.stopPropagation();
   var p = el('dlPanel');
   p.hidden = !p.hidden;
-  if(!p.hidden) renderDownloads();
+  if(!p.hidden){ renderDownloads(); expandShellForPanel(p); }
+  else restoreShellToToolbar();
 });
 document.addEventListener('click', function(e){
   var p = el('dlPanel');
-  if(!p.hidden && !p.contains(e.target)) p.hidden = true;
+  if(!p.hidden && !p.contains(e.target)){ p.hidden = true; restoreShellToToolbar(); }
 });
-urlInput.addEventListener('focus', function(){ renderOverlay(); overlayEl.hidden = false; });
-urlInput.addEventListener('input', function(){ renderOverlay(); overlayEl.hidden = false; });
-urlInput.addEventListener('blur', function(){ setTimeout(function(){ overlayEl.hidden = true; }, 180); });
+urlInput.addEventListener('focus', function(){ renderOverlay(); overlayEl.hidden = false; expandShellForPanel(overlayEl); });
+urlInput.addEventListener('input', function(){ renderOverlay(); overlayEl.hidden = false; expandShellForPanel(overlayEl); });
+urlInput.addEventListener('blur', function(){ setTimeout(function(){ overlayEl.hidden = true; restoreShellToToolbar(); }, 180); });
 urlInput.addEventListener('keydown', function(e){
   if(e.key === 'ArrowDown'){
     e.preventDefault();
-    if(overlayEl.hidden){ renderOverlay(); overlayEl.hidden = false; }
+    if(overlayEl.hidden){ renderOverlay(); overlayEl.hidden = false; expandShellForPanel(overlayEl); }
     if(omniItems.length){ omniSelected = Math.min(omniItems.length - 1, omniSelected + 1); highlightOmni(); }
   } else if(e.key === 'ArrowUp'){
     e.preventDefault();
@@ -747,6 +799,7 @@ urlInput.addEventListener('keydown', function(e){
     urlInput.blur();
   } else if(e.key === 'Escape'){
     overlayEl.hidden = true; omniSelected = -1;
+    restoreShellToToolbar();
     var t = activeTab(); if(t) urlInput.value = t.url; urlInput.blur();
   }
 });
@@ -766,7 +819,7 @@ function hostCall(fnName, a, b){
   }catch(e){}
   return false;
 }
-function closeMenu(){ var p = el('menuPanel'); if(p) p.hidden = true; }
+function closeMenu(){ var p = el('menuPanel'); if(p) p.hidden = true; restoreShellToToolbar(); }
 function updateMenuNavState(){
   var t = activeTab();
   var backEl = el('menuBack'), fwdEl = el('menuForward'), reloadEl = el('menuReload');
@@ -792,10 +845,12 @@ el('menuBtn').addEventListener('click', function(e){
   updateMenuState();
   var p = el('menuPanel');
   p.hidden = !p.hidden;
+  if(!p.hidden) expandShellForPanel(p);
+  else restoreShellToToolbar();
 });
 document.addEventListener('click', function(e){
   var p = el('menuPanel');
-  if(p && !p.hidden && !p.contains(e.target)) p.hidden = true;
+  if(p && !p.hidden && !p.contains(e.target)){ p.hidden = true; restoreShellToToolbar(); }
 });
 el('menuNewTab').addEventListener('click', function(){
   closeMenu(); newTab(); renderActive(); urlInput.focus(); urlInput.select();
