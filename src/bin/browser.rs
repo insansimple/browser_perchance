@@ -135,7 +135,7 @@ fn main() -> wry::Result<()> {
             if url.starts_with("http://") || url.starts_with("https://") {
                 let s = shell_for_nav.borrow().clone();
                 if let Some(s) = s {
-                    let _ = s.evaluate_script(format!("window.__hostNav && window.__hostNav({:?});", url));
+                    let _ = s.evaluate_script(&format!("window.__hostNav && window.__hostNav({:?});", url));
                 }
             }
             true
@@ -148,7 +148,7 @@ fn main() -> wry::Result<()> {
             let s = shell_for_download.borrow().clone();
             if let Some(s) = s {
                 let pstr = path.map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
-                let _ = s.evaluate_script(format!(
+                let _ = s.evaluate_script(&format!(
                     "window.__hostDownload && window.__hostDownload({:?},{:?},{});",
                     url, pstr, ok
                 ));
@@ -220,7 +220,7 @@ fn main() -> wry::Result<()> {
             let s = shell_for_download_shell.borrow().clone();
             if let Some(s) = s {
                 let pstr = path.map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
-                let _ = s.evaluate_script(format!(
+                let _ = s.evaluate_script(&format!(
                     "window.__hostDownload && window.__hostDownload({:?},{:?},{});",
                     url, pstr, ok
                 ));
