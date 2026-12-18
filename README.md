@@ -1,11 +1,11 @@
-# Rust Maker Browser — Android
+# RustBrowser — Android
 
-Versi Android dari browser Windows Rust Maker (WebView2/tao/wry).
-Shell browser-nya file yang sama persis, `browser.html`: tab ala Chrome
-(bisa tambah, tutup, dan drag-reorder), URL bar dengan overlay
-saran/bookmark/riwayat, tombol back/forward/reload/home, panel unduhan,
-serta situs internal `rust-maker.app` dengan halaman `/`, `/output`,
-dan `/newtab`.
+Browser Android lengkap berbasis Kotlin + Android WebView, hasil perubahan
+dari browser Windows Rust Maker (WebView2/tao/wry). Shell-nya file yang
+sama, `browser.html`: tab ala Chrome (bisa tambah, tutup, dan
+drag-reorder), URL bar dengan overlay saran/bookmark/riwayat, tombol
+back/forward/reload/home, panel unduhan, serta situs internal
+`rustbrowser.app` dengan halaman `/`, `/output`, dan `/newtab`.
 
 Perbedaannya hanya di host-nya:
 
@@ -19,8 +19,24 @@ Perbedaannya hanya di host-nya:
   di Android `window.ipc` diimplementasikan sebagai
   `JavascriptInterface` bernama `ipc`.
 
-## Fitur khusus Android
+## Fitur
 
+- **Tab tersimpan otomatis** — tab (termasuk riwayat back/forward per tab),
+  bookmark, riwayat omnibox, daftar unduhan, mesin telusur pilihan, dan
+  mode desktop dipersistensikan lewat bridge `hostStore`
+  (SharedPreferences), jadi masih ada setelah aplikasi ditutup/dibuka lagi.
+- **Omnibox pintar** — ketik URL langsung membuka situsnya; ketik kata
+  biasa langsung mencari di web. Kata khusus `output` dan `newtab`
+  membuka halaman internal. Bisa pilih mesin telusur Google /
+  DuckDuckGo / Bing di menu ⋮. Navigasi overlay dengan keyboard
+  (↑/↓ + Enter) juga bisa.
+- **Menu ⋮ lengkap**: tab baru, mode desktop (user-agent desktop,
+  tersimpan), cari di halaman (Ctrl+F), perbesar/perkecil halaman,
+  bagikan halaman, salin URL, buka di browser lain, bersihkan daftar
+  unduhan, bersihkan riwayat & bookmark, tutup semua tab.
+- **Shortcut keyboard fisik**: Ctrl+L (fokus URL bar), Ctrl+T (tab baru),
+  Ctrl+R (reload), Ctrl+W (tutup tab), Ctrl+F (cari di halaman),
+  Ctrl++ / Ctrl+− (zoom).
 - Tombol Back HP mengikuti riwayat tab (bukan langsung keluar aplikasi).
 - `window.open` / tautan target "_blank" dibuka di tab yang sama.
 - Upload file dari situs (file chooser Android).
@@ -29,16 +45,18 @@ Perbedaannya hanya di host-nya:
 - Unduhan `blob:`/`data:` disimpan lewat MediaStore ke folder Downloads.
 - Tautan non-HTTP (`tel:`, `mailto:`, `intent:`, market, dll.) diteruskan
   ke aplikasi terkait.
-- Halaman error bawaan bila situs tidak terjangkau / sertifikat SSL invalid.
-- Shortcut keyboard fisik: Ctrl+L (fokus URL bar), Ctrl+T (tab baru),
-  Ctrl+R (reload), Ctrl+W (tutup tab).
+- URL `localhost` / IP privat dibuka lewat HTTP, situs publik lewat HTTPS.
+- Halaman error bawaan (dengan tombol Muat ulang) bila situs tidak
+  terjangkau / sertifikat SSL invalid.
+- Situs eksternal hanya diberi bridge unduhan `hostDl`; bridge kontrol
+  browser (`ipc`, `hostStore`) hanya ada di shell.
 - Minimum Android 7.0 (API 24). Situs HTTP biasa tetap boleh dibuka.
 
 ## Cara memasang (tanpa build sendiri)
 
 1. Buka tab **Actions** di repo ini, pilih run workflow
    **Build Android APK** terbaru yang berstatus sukses.
-2. Bagian **Artifacts** → unduh `rust-maker-browser-android-debug`.
+2. Bagian **Artifacts** → unduh `rustbrowser-android-debug`.
 3. Ekstrak ZIP-nya, kirim `app-debug.apk` ke HP, lalu ketuk untuk memasang
    (izinkan "install dari sumber tidak dikenal" bila diminta).
    APK debug langsung bisa dipasang; APK release butuh signing
@@ -55,15 +73,17 @@ Lewat terminal:
 
 Hasilnya: `app\build\outputs\apk\debug\app-debug.apk`.
 Di Windows, klik dua kali `build-apk.bat` — APK akan disalin ke
-folder `dist\rust-maker-browser.apk`.
+folder `dist\RustBrowser.apk`.
 
 ## Build otomatis GitHub Actions
 
 Workflow `.github/workflows/build-android.yml` berjalan di
 `ubuntu-latest` setiap push ke `main` (dan bisa dijalankan manual dari
-tab Actions): memasang Java 17 + Android SDK, menjalankan
-`assembleDebug` dan `assembleRelease`, lalu mengunggah kedua APK
-sebagai artifact.
+tab Actions): memasang Java 17, memasang komponen Android SDK 35
+(`platforms;android-35` + `build-tools;35.0.0` via sdkmanager),
+menjalankan `assembleDebug` dan `assembleRelease`, lalu mengunggah
+kedua APK sebagai artifact (`rustbrowser-android-debug` dan
+`rustbrowser-android-release`).
 
 ### Signing release (opsional)
 
@@ -102,30 +122,33 @@ di-ignore: `*.keystore`, `*.jks`, `keystore.properties`, folder `signing/`).
 ## Struktur project
 
     app/src/main/java/app/rustmaker/browser/MainActivity.kt
-        -> host Android: dua WebView, IPC, unduhan, file chooser, popup
+        -> host Android: dua WebView, IPC, bridge store/desktop/share/find,
+           unduhan, file chooser, popup
     app/src/main/assets/browser.html
         -> shell browser (sama dengan versi desktop, + viewport mobile,
-           helper tombol Back, dan unduhan blob via bridge hostDl)
+           helper tombol Back, unduhan blob via bridge hostDl, persistensi
+           state via hostStore, menu, pencarian web)
     app/src/main/res/       -> layout, tema, ikon launcher per densitas
     app/build.gradle.kts    -> konfigurasi aplikasi + signing opsional
     build-apk.bat           -> build APK sekali klik di Windows
     .github/workflows/build-android.yml -> build APK otomatis di GitHub
 
-## Catatan / batasan (sama seperti versi desktop)
+## Catatan / batasan
 
-- Tab, bookmark, dan riwayat masih disimpan di memori — hilang saat
-  aplikasi ditutup. Unduhan yang sudah tersimpan di folder Downloads
-  tetap ada.
 - Satu WebView konten dipakai bersama semua tab, jadi berpindah ke tab
-  lain yang berisi situs eksternal akan memuat ulang halamannya.
+  lain yang berisi situs eksternal akan memuat ulang halamannya
+  (tab & riwayatnya tetap tersimpan).
 - Overlay omnibox dan panel unduhan berada di WebView shell; saat situs
   eksternal aktif WebView shell setinggi toolbar sehingga overlay yang
   menjorok ke bawah bisa terpotong.
+- Daftar unduhan yang tersimpan hanya catatan unduhan dari host
+  (file-nya sendiri tetap di folder Downloads; unduhan internal
+  output/halaman selalu dibuat ulang dari halaman awal).
 
-## Pindah dari repo versi Windows
+## Riwayat
 
-Repo ini adalah kelanjutan dari versi desktop (Rust + WebView2).
-Sebelum menimpa branch `main` dengan isi repo ini, disarankan membuat
-branch/tag arsip, misalnya `desktop-windows`, dari commit terakhir
-versi desktop — supaya build `.exe` lama tetap bisa diakses dari
-tab Actions.
+Repo ini adalah kelanjutan dari versi desktop (Rust + WebView2) yang
+diarsipkan di branch `desktop-windows`. Nama aplikasi sebelumnya
+"Rust Maker Browser", sekarang **RustBrowser** (v1.1.0). ID aplikasi
+(`app.rustmaker.browser`) sengaja tidak diganti agar APK baru bisa
+mengupdate APK lama.

@@ -16,7 +16,7 @@
         android:label="@string/app_name"
         android:roundIcon="@mipmap/ic_launcher"
         android:supportsRtl="true"
-        android:theme="@style/Theme.RustMakerBrowser"
+        android:theme="@style/Theme.RustBrowser"
         android:usesCleartextTraffic="true">
 
         <activity

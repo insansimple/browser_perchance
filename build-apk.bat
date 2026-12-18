@@ -7,9 +7,9 @@ if errorlevel 1 goto NOJAVA
 call gradlew.bat assembleDebug
 if errorlevel 1 goto FAIL
 if not exist dist mkdir dist
-copy /Y "app\build\outputs\apk\debug\app-debug.apk" "dist\rust-maker-browser.apk" >nul
+copy /Y "app\build\outputs\apk\debug\app-debug.apk" "dist\RustBrowser.apk" >nul
 echo.
-echo SELESAI! APK ada di: dist\rust-maker-browser.apk
+echo SELESAI! APK ada di: dist\RustBrowser.apk
 echo Kirim file itu ke HP Android, lalu ketuk untuk memasangnya.
 echo.
 start "" "dist"

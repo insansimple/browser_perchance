@@ -3,11 +3,12 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Rust Maker Browser</title>
+<meta name="theme-color" content="#202124">
+<title>RustBrowser</title>
 <style>
   * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
   html, body { margin:0; padding:0; height:100%; }
-  body { font-family: "Segoe UI", Arial, sans-serif; background:#202124; color:#e8eaed; display:flex; flex-direction:column; overflow:hidden; }
+  body { font-family: "Segoe UI", Arial, sans-serif; background:#202124; color:#e8eaed; display:flex; flex-direction:column; overflow:hidden; overscroll-behavior:none; }
   button, input { font-family: inherit; }
   .tabStrip { display:flex; align-items:flex-end; gap:2px; padding:6px 8px 0 10px; flex:0 0 auto; min-height:42px; background:#1f2124; }
   .tab { position:relative; display:flex; align-items:center; gap:7px; height:32px; margin:0 0 5px; padding:0 7px 0 11px; flex:1 1 0; min-width:0; max-width:230px; border:none; border-radius:10px; background:transparent; color:#c9ced6; font-size:12.5px; cursor:grab; text-align:left; user-select:none; -webkit-user-select:none; touch-action:none; transition:background .16s ease, color .16s ease, opacity .15s ease, transform .18s ease; }
@@ -83,6 +84,23 @@
     .tTitle { font-size:12px; }
   }
 
+  .menuWrap { position:relative; flex:0 0 auto; }
+  .menuPanel { position:absolute; right:8px; top:calc(100% + 2px); z-index:45; width:min(300px, calc(100vw - 24px)); background:#2b2c2f; border-radius:14px; box-shadow:0 14px 38px rgba(0,0,0,.6); padding:6px; animation:overlayIn .16s ease; max-height:70vh; overflow-y:auto; }
+  .menuHead { font-size:13px; font-weight:700; color:#e8eaed; padding:8px 10px 6px; }
+  .menuHead span { color:#f74c00; }
+  .menuItem { display:flex; align-items:center; justify-content:space-between; gap:10px; width:100%; padding:9px 10px; border:none; border-radius:9px; background:transparent; color:#e8eaed; font-size:13px; text-align:left; cursor:pointer; font-family:inherit; }
+  .menuItem:hover { background:#3c4043; }
+  .menuState { color:#8ab4f8; font-size:11.5px; font-weight:700; flex:0 0 auto; }
+  .menuHint { color:#9aa0a6; font-size:11px; flex:0 0 auto; }
+  .menuLabel { font-size:11px; font-weight:700; color:#9aa0a6; padding:10px 10px 5px; text-transform:uppercase; letter-spacing:.06em; }
+  .segRow { display:flex; gap:6px; padding:0 10px 6px; }
+  .segBtn { flex:1 1 0; padding:7px 4px; border:1px solid #4a4d52; border-radius:16px; background:#35363a; color:#c9ced6; font-size:12px; cursor:pointer; font-family:inherit; }
+  .segBtn.active { background:#8ab4f8; border-color:#8ab4f8; color:#202124; font-weight:700; }
+  .menuSep { height:1px; background:#3c4043; margin:6px 4px; }
+  .menuAbout { font-size:11px; color:#9aa0a6; padding:8px 10px 6px; line-height:1.5; }
+  .omniItem.selected { background:#3c4043; box-shadow:inset 2px 0 0 #8ab4f8; }
+  .urlOverlay::-webkit-scrollbar, .dlList::-webkit-scrollbar, .menuPanel::-webkit-scrollbar, .tabStrip::-webkit-scrollbar { width:8px; height:8px; }
+  .urlOverlay::-webkit-scrollbar-thumb, .dlList::-webkit-scrollbar-thumb, .menuPanel::-webkit-scrollbar-thumb { background:#4a4d52; border-radius:4px; }
   #pageFrame { flex:1 1 auto; min-height:0; width:100%; border:none; background:#fff; display:block; }
 </style>
 </head>
@@ -96,12 +114,15 @@
     <button class="navBtn" id="homeBtn" title="Beranda"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 11l8-7 8 7"></path><path d="M6 9.5V20h12V9.5"></path></svg></button>
     <div class="urlWrap">
       <span class="omniLockIcon" id="omniIcon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><rect x="4" y="10" width="16" height="10" rx="2"></rect><path d="M8 10V7a4 4 0 0 1 8 0v3"></path></svg></span>
-      <input id="urlInput" spellcheck="false" autocomplete="off" placeholder="Telusuri atau ketik URL">
+      <input id="urlInput" spellcheck="false" autocomplete="off" autocapitalize="off" autocorrect="off" inputmode="url" placeholder="Telusuri atau ketik URL">
       <button class="omniAction" id="bookmarkBtn" title="Bookmark tab ini"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round"><path d="M12 3.4l2.5 5.2 5.7.8-4.1 4 1 5.7-5.1-2.7-5.1 2.7 1-5.7-4.1-4 5.7-.8z"></path></svg></button>
     </div>
     <div class="dlWrap">
       <button class="navBtn" id="downloadBtn" title="Unduhan"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11"></path><path d="M6.5 10.5L12 16l5.5-5.5"></path><path d="M4 20h16"></path></svg></button>
       <span class="dlBadge" id="dlBadge" hidden>0</span>
+    </div>
+    <div class="menuWrap">
+      <button class="navBtn" id="menuBtn" title="Menu"><svg viewBox="0 0 24 24" fill="currentColor"><circle cx="12" cy="5" r="1.9"/><circle cx="12" cy="12" r="1.9"/><circle cx="12" cy="19" r="1.9"/></svg></button>
     </div>
   </div>
   <div id="loadBar"><span></span></div>
@@ -110,12 +131,34 @@
     <div class="dlHead">Unduhan</div>
     <div class="dlList" id="dlList"></div>
   </div>
+  <div class="menuPanel" id="menuPanel" hidden>
+    <div class="menuHead"><span>R</span>ustBrowser</div>
+    <button class="menuItem" id="menuNewTab"><span>Tab baru</span><span class="menuHint">Ctrl+T</span></button>
+    <button class="menuItem" id="menuDesktop"><span>Mode desktop</span><span class="menuState" id="desktopState">Nonaktif</span></button>
+    <button class="menuItem" id="menuFind"><span>Cari di halaman</span><span class="menuHint">Ctrl+F</span></button>
+    <button class="menuItem" id="menuZoomIn"><span>Perbesar halaman</span></button>
+    <button class="menuItem" id="menuZoomOut"><span>Perkecil halaman</span></button>
+    <button class="menuItem" id="menuShare"><span>Bagikan halaman</span></button>
+    <button class="menuItem" id="menuCopy"><span>Salin URL</span></button>
+    <button class="menuItem" id="menuExternal"><span>Buka di browser lain</span></button>
+    <div class="menuLabel">Mesin telusur omnibox</div>
+    <div class="segRow">
+      <button class="segBtn" data-engine="google">Google</button>
+      <button class="segBtn" data-engine="duckduckgo">DuckDuckGo</button>
+      <button class="segBtn" data-engine="bing">Bing</button>
+    </div>
+    <div class="menuSep"></div>
+    <button class="menuItem" id="menuClearDownloads"><span>Bersihkan daftar unduhan</span></button>
+    <button class="menuItem" id="menuClearData"><span>Bersihkan riwayat &amp; bookmark</span></button>
+    <button class="menuItem" id="menuCloseTabs"><span>Tutup semua tab</span></button>
+    <div class="menuAbout">RustBrowser 1.1.0 &bull; Android WebView<br>Tab, bookmark, riwayat &amp; unduhan tersimpan otomatis.</div>
+  </div>
 </div>
 <iframe id="pageFrame" sandbox="allow-scripts allow-modals allow-downloads" title="Halaman web"></iframe>
 <script>
-var START_PAGE = "\u003c!DOCTYPE html>\n\u003chtml lang=\"id\">\n\u003chead>\n\u003cmeta charset=\"utf-8\">\n\u003ctitle>Aplikasi Rust Maker\u003c/title>\n\u003cstyle>\n  body { font-family: Arial, sans-serif; margin: 0; background: #101623; color: #eef2f8; }\n  .kartu { max-width: 420px; margin: 56px auto; background: #1b2740; border: 1px solid #2d3d5f; border-radius: 16px; padding: 28px; text-align: center; }\n  h1 { margin: 0 0 8px; font-size: 24px; }\n  p { color: #a8bad4; line-height: 1.55; }\n  .angka { font-size: 56px; font-weight: 800; color: #ffb25e; margin: 14px 0; }\n  button { background: #f74c00; color: #fff; border: 0; border-radius: 9px; padding: 10px 18px; font-size: 15px; cursor: pointer; margin: 2px; }\n  button.kurang { background: #2d3d5f; }\n\u003c/style>\n\u003c/head>\n\u003cbody>\n  \u003cdiv class=\"kartu\">\n    \u003ch1>Halo dari Rust!\u003c/h1>\n    \u003cp>Halaman ini dibuat oleh program Rust di editor,\u003cbr>lalu ditampilkan di browser.\u003c/p>\n    \u003cdiv class=\"angka\" id=\"angka\">0\u003c/div>\n    \u003cbutton class=\"kurang\" onclick=\"ubah(-1)\">- Kurang\u003c/button>\n    \u003cbutton onclick=\"ubah(1)\">+ Tambah\u003c/button>\n    \u003cp>\u003csmall>Coba ubah teks &lt;h1&gt; di kode Rust, lalu Run lagi.\u003c/small>\u003c/p>\n  \u003c/div>\n  \u003cscript>\n    var n = 0;\n    function ubah(d) { n += d; document.getElementById('angka').textContent = n; }\n  \u003c/script>\n\u003c/body>\n\u003c/html>\n"; // diisi otomatis dari src/main.rs saat Run/Export
+var START_PAGE = "\u003c!DOCTYPE html>\n\u003chtml lang=\"id\">\n\u003chead>\n\u003cmeta charset=\"utf-8\">\n\u003ctitle>RustBrowser\u003c/title>\n\u003cstyle>\n  body { font-family: Arial, sans-serif; margin: 0; background: #101623; color: #eef2f8; }\n  .kartu { max-width: 420px; margin: 56px auto; background: #1b2740; border: 1px solid #2d3d5f; border-radius: 16px; padding: 28px; text-align: center; }\n  h1 { margin: 0 0 8px; font-size: 24px; }\n  p { color: #a8bad4; line-height: 1.55; }\n  .angka { font-size: 56px; font-weight: 800; color: #ffb25e; margin: 14px 0; }\n  button { background: #f74c00; color: #fff; border: 0; border-radius: 9px; padding: 10px 18px; font-size: 15px; cursor: pointer; margin: 2px; }\n  button.kurang { background: #2d3d5f; }\n\u003c/style>\n\u003c/head>\n\u003cbody>\n  \u003cdiv class=\"kartu\">\n    \u003ch1>Halo dari RustBrowser!\u003c/h1>\n    \u003cp>Halaman ini dibuat oleh program RustBrowser di editor,\u003cbr>lalu ditampilkan di browser.\u003c/p>\n    \u003cdiv class=\"angka\" id=\"angka\">0\u003c/div>\n    \u003cbutton class=\"kurang\" onclick=\"ubah(-1)\">- Kurang\u003c/button>\n    \u003cbutton onclick=\"ubah(1)\">+ Tambah\u003c/button>\n    \u003cp>\u003csmall>Coba ubah teks &lt;h1&gt; di kode Rust, lalu Run lagi.\u003c/small>\u003c/p>\n  \u003c/div>\n  \u003cscript>\n    var n = 0;\n    function ubah(d) { n += d; document.getElementById('angka').textContent = n; }\n  \u003c/script>\n\u003c/body>\n\u003c/html>\n"; // diisi otomatis dari src/main.rs saat Run/Export
 var START_OUTPUT = "\u003c!DOCTYPE html>\n\u003chtml lang=\"id\">\n\u003chead>\n\u003cmeta charset=\"utf-8\">\n\u003ctitle>Aplikasi Rust Maker\u003c/title>\n\u003cstyle>\n  body { font-family: Arial, sans-serif; margin: 0; background: #101623; color: #eef2f8; }\n  .kartu { max-width: 420px; margin: 56px auto; background: #1b2740; border: 1px solid #2d3d5f; border-radius: 16px; padding: 28px; text-align: center; }\n  h1 { margin: 0 0 8px; font-size: 24px; }\n  p { color: #a8bad4; line-height: 1.55; }\n  .angka { font-size: 56px; font-weight: 800; color: #ffb25e; margin: 14px 0; }\n  button { background: #f74c00; color: #fff; border: 0; border-radius: 9px; padding: 10px 18px; font-size: 15px; cursor: pointer; margin: 2px; }\n  button.kurang { background: #2d3d5f; }\n\u003c/style>\n\u003c/head>\n\u003cbody>\n  \u003cdiv class=\"kartu\">\n    \u003ch1>Halo dari Rust!\u003c/h1>\n    \u003cp>Halaman ini dibuat oleh program Rust di editor,\u003cbr>lalu ditampilkan di browser.\u003c/p>\n    \u003cdiv class=\"angka\" id=\"angka\">0\u003c/div>\n    \u003cbutton class=\"kurang\" onclick=\"ubah(-1)\">- Kurang\u003c/button>\n    \u003cbutton onclick=\"ubah(1)\">+ Tambah\u003c/button>\n    \u003cp>\u003csmall>Coba ubah teks &lt;h1&gt; di kode Rust, lalu Run lagi.\u003c/small>\u003c/p>\n  \u003c/div>\n  \u003cscript>\n    var n = 0;\n    function ubah(d) { n += d; document.getElementById('angka').textContent = n; }\n  \u003c/script>\n\u003c/body>\n\u003c/html>\n";
-var SITE = "rust-maker.app";
+var SITE = "rustbrowser.app";
 var NAV_SCRIPT = "<script>document.addEventListener('click',function(e){var a=e.target.closest?e.target.closest('a'):null;if(a){var h=a.getAttribute('href');if(h&&h.charAt(0)!=='#'){e.preventDefault();parent.postMessage({type:'rust-maker-nav',href:h},'*');}}});<\/script>";
 var frame = document.getElementById('pageFrame');
 var urlInput = document.getElementById('urlInput');
@@ -128,18 +171,91 @@ var historyGlobal = [];
 var tabSeq = 0, tabs = [], activeTabId = null;
 function el(id){ return document.getElementById(id); }
 function esc(s){ return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); }
+var searchEngine = 'google';
+var desktopMode = false;
+var SEARCH_ENGINES = {
+  google: 'https://www.google.com/search?q=',
+  duckduckgo: 'https://duckduckgo.com/?q=',
+  bing: 'https://www.bing.com/search?q='
+};
+var omniItems = [], omniSelected = -1;
+function storageGet(k){
+  try{ if(window.hostStore && window.hostStore.getItem) return window.hostStore.getItem(k); }catch(e){}
+  try{ return localStorage.getItem(k); }catch(e){ return null; }
+}
+function storageSet(k, v){
+  try{ if(window.hostStore && window.hostStore.setItem){ window.hostStore.setItem(k, v); return; } }catch(e){}
+  try{ localStorage.setItem(k, v); }catch(e){}
+}
+function migrateInternal(u){ return String(u || '').replace(/^rust-maker\.app(?=\/|$)/, SITE); }
+function saveUiState(){
+  try{
+    var data = {
+      v: 2,
+      bookmarks: bookmarks.map(migrateInternal),
+      history: historyGlobal.map(migrateInternal),
+      tabs: tabs.map(function(t){ return { id: t.id, url: migrateInternal(t.url), history: t.history.map(migrateInternal), hIndex: t.hIndex, title: t.title }; }),
+      activeTabId: activeTabId,
+      downloads: downloads.filter(function(d){ return d && d.hostPath; }).map(function(d){ return { name: d.name, time: d.time, hostPath: d.hostPath, failed: !!d.failed }; }),
+      searchEngine: searchEngine,
+      desktopMode: desktopMode
+    };
+    storageSet('rustbrowser-state-v2', JSON.stringify(data));
+  }catch(e){}
+}
+function loadUiState(){
+  try{
+    var raw = storageGet('rustbrowser-state-v2') || storageGet('rustbrowser-state-v1');
+    if(!raw) return false;
+    var d = JSON.parse(raw);
+    if(!d) return false;
+    if(SEARCH_ENGINES[d.searchEngine]) searchEngine = d.searchEngine;
+    desktopMode = d.desktopMode === true || storageGet('rustbrowser-desktop') === 'true';
+    bookmarks = Array.isArray(d.bookmarks) ? d.bookmarks.map(function(u){ return migrateInternal(u); }) : [];
+    historyGlobal = Array.isArray(d.history) ? d.history.map(function(u){ return migrateInternal(u); }).slice(0, 8) : [];
+    var savedDownloads = Array.isArray(d.downloads) ? d.downloads.filter(function(x){ return x && x.hostPath; }).map(function(x){ return { name: String(x.name || 'download'), blob: null, size: 0, time: String(x.time || ''), hostPath: String(x.hostPath), failed: !!x.failed }; }) : [];
+    if(savedDownloads.length) downloads = savedDownloads.concat(downloads);
+    if(Array.isArray(d.tabs) && d.tabs.length){
+      var idMap = {}, restored = [];
+      d.tabs.forEach(function(st){
+        if(!st || !st.url) return;
+        var hist = Array.isArray(st.history) && st.history.length ? st.history.map(function(u){ return migrateInternal(u); }) : [migrateInternal(st.url)];
+        var hi = typeof st.hIndex === 'number' ? st.hIndex : hist.length - 1;
+        hi = Math.max(0, Math.min(hi, hist.length - 1));
+        var nt = { id: ++tabSeq, url: hist[hi], history: hist, hIndex: hi, title: String(st.title || 'Tab Baru') };
+        if(st.id != null) idMap[st.id] = nt.id;
+        restored.push(nt);
+      });
+      if(restored.length){
+        tabs = restored;
+        activeTabId = idMap[d.activeTabId] != null ? idMap[d.activeTabId] : restored[restored.length - 1].id;
+        return true;
+      }
+    }
+    return false;
+  }catch(e){ return false; }
+}
 function injectNav(html){
   if(!html || html.indexOf('rust-maker-nav') !== -1) return html;
   if(/<\/body>/i.test(html)) return html.replace(/<\/body>/i, NAV_SCRIPT + '</body>');
   return html + NAV_SCRIPT;
 }
+function searchUrl(q){
+  var base = SEARCH_ENGINES[searchEngine] || SEARCH_ENGINES.google;
+  return base.replace(/^https?:\/\//i,'') + encodeURIComponent(q);
+}
 function resolveUrl(input){
   var s = String(input || '').trim();
   if(!s) return SITE + '/';
   s = s.replace(/^https?:\/\//i,'').replace(/^www\./i,'');
+  if(s === 'rust-maker.app' || s.indexOf('rust-maker.app/') === 0) return SITE + s.slice('rust-maker.app'.length) + (s === 'rust-maker.app' ? '/' : '');
   if(s.charAt(0) === '/') return SITE + s;
-  if(s.split('/')[0].indexOf('.') !== -1 && !/\s/.test(s)) return s;
-  return SITE + '/' + s;
+  if(s === 'output' || s === 'newtab') return SITE + '/' + s;
+  if(!/\s/.test(s)){
+    var first = s.split('/')[0].split('?')[0].split('#')[0];
+    if(first.indexOf('.') !== -1 || first === 'localhost' || /^localhost:\d+$/.test(first) || /^\d{1,3}(\.\d{1,3}){3}(:\d+)?$/.test(first)) return s;
+  }
+  return searchUrl(s);
 }
 function parseUrl(url){
   var i = url.indexOf('/');
@@ -152,14 +268,14 @@ function pageTitle(html, fallback){
 }
 function outputDoc(){
   var body = START_OUTPUT || 'Belum ada output.';
-  return '<!DOCTYPE html><html lang="id"><head><meta charset="utf-8"><title>Output — Rust Maker</title>' +
+  return '<!DOCTYPE html><html lang="id"><head><meta charset="utf-8"><title>Output — RustBrowser</title>' +
     '<style>body{font-family:ui-monospace,Consolas,monospace;background:#0d1117;color:#d6deeb;margin:0;padding:20px 22px;line-height:1.65}pre{white-space:pre-wrap;word-break:break-word;margin:0;font-size:13px}</style></head><body><pre>' + esc(body) + '</pre></body></html>';
 }
 function newTabDoc(){
   return '<!DOCTYPE html><html lang="id"><head><meta charset="utf-8"><title>Tab Baru</title>' +
     '<style>body{font-family:Arial,sans-serif;margin:0;background:#202124;color:#e8eaed;text-align:center;padding:64px 20px 30px}.cari{max-width:560px;margin:0 auto;background:#303134;border-radius:24px;padding:13px 20px;color:#9aa0a6;font-size:15px;text-align:left}.tiles{display:flex;gap:14px;justify-content:center;margin-top:34px;flex-wrap:wrap}.tile{width:104px;text-decoration:none;color:#e8eaed;font-size:12px}.tile .ic{width:52px;height:52px;border-radius:50%;background:#f74c00;color:#fff;font-weight:900;font-size:23px;display:flex;align-items:center;justify-content:center;margin:0 auto 8px}.tile.out .ic{background:#35363a;font-size:19px}</style></head><body>' +
     '<h1 style="font-weight:500;font-size:30px;margin:0 0 22px">Tab Baru</h1><div class="cari">Telusuri atau ketik URL — misalnya <b>output</b></div>' +
-    '<div class="tiles"><a class="tile" href="/"><span class="ic">R</span>Aplikasi Rust Maker</a><a class="tile out" href="/output"><span class="ic">&gt;_</span>Output Terakhir</a></div></body></html>';
+    '<div class="tiles"><a class="tile" href="/"><span class="ic">R</span>RustBrowser</a><a class="tile out" href="/output"><span class="ic">&gt;_</span>Output Terakhir</a></div></body></html>';
 }
 function errorDoc(url, code, msg){
   return '<!DOCTYPE html><html lang="id"><head><meta charset="utf-8"><title>' + esc(url) + '</title>' +
@@ -209,6 +325,7 @@ if(bookmarkBtnEl) bookmarkBtnEl.addEventListener('click', function(){
   var i = bookmarks.indexOf(t.url);
   if(i === -1) bookmarks.push(t.url); else bookmarks.splice(i, 1);
   this.classList.toggle('active', i === -1);
+  saveUiState();
 });
 var expectHostNav = null;
 function __hostNav(rawUrl){
@@ -244,6 +361,7 @@ function __hostDownload(url, path, ok){
   if(!name) name = 'download';
   downloads.unshift({ name:name, blob:null, size:0, time:new Date().toLocaleTimeString('id-ID', {hour:'2-digit', minute:'2-digit'}), hostPath:path || '', failed:!ok });
   renderDownloads();
+  saveUiState();
 }
 function setFrame(url){
   startLoadProgress();
@@ -272,9 +390,9 @@ function setFrame(url){
   frame.removeAttribute('src');
   if(p.path === '/' || p.path === ''){
     frame.srcdoc = injectNav(START_PAGE || outputDoc());
-    return pageTitle(START_PAGE, 'Rust Maker App');
+    return pageTitle(START_PAGE, 'RustBrowser');
   }
-  if(p.path === '/output'){ frame.srcdoc = injectNav(outputDoc()); return 'Output — Rust Maker'; }
+  if(p.path === '/output'){ frame.srcdoc = injectNav(outputDoc()); return 'Output — RustBrowser'; }
   if(p.path === '/newtab'){ frame.srcdoc = injectNav(newTabDoc()); return 'Tab Baru'; }
   frame.srcdoc = injectNav(errorDoc(url, 'ERR_NOT_FOUND_404', 'Halaman <b>' + esc(p.path) + '</b> tidak ada di situs ini.'));
   return url;
@@ -413,6 +531,7 @@ function renderTabs(){
   plus.className = 'newTabBtn'; plus.textContent = '+'; plus.title = 'Tab baru';
   plus.addEventListener('click', function(){ newTab(); renderActive(); urlInput.focus(); urlInput.select(); });
   strip.appendChild(plus);
+  saveUiState();
 }
 
 function closeTab(id){
@@ -504,9 +623,10 @@ function reloadPage(){
   } else renderActive();
 }
 
-function omniItem(label, sub, tag, url){
+function omniItem(label, sub, tag, url, index){
   var d = document.createElement('div');
-  d.className = 'omniItem';
+  d.className = 'omniItem' + (index === omniSelected ? ' selected' : '');
+  d.dataset.omniIndex = index;
   d.innerHTML = '<span class="omniIcon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="8.5"></circle><path d="M3.5 12h17M12 3.5c2.5 2.3 3.8 5.1 3.8 8.5S14.5 17.2 12 20.5c-2.5-2.3-3.8-5.1-3.8-8.5S9.5 5.8 12 3.5z"></path></svg></span>' +
     '<span class="omniMain"><span class="omniLabel"></span><br><span class="omniSub"></span></span>' +
     (tag ? '<span class="omniTag"></span>' : '');
@@ -516,14 +636,20 @@ function omniItem(label, sub, tag, url){
   d.addEventListener('mousedown', function(e){ e.preventDefault(); navigate(url); urlInput.blur(); });
   return d;
 }
+function highlightOmni(){
+  var items = overlayEl.querySelectorAll('.omniItem');
+  for(var i = 0; i < items.length; i++) items[i].classList.toggle('selected', i === omniSelected);
+  if(omniSelected >= 0 && items[omniSelected]) items[omniSelected].scrollIntoView({ block: 'nearest' });
+}
 function renderOverlay(){
   var typed = urlInput.value.trim();
   var q = typed.toLowerCase();
   overlayEl.innerHTML = '';
+  omniItems = []; omniSelected = -1;
   var items = [];
   if(typed) items.push({ label: 'Buka ' + typed, sub: resolveUrl(typed), tag: '', url: resolveUrl(typed) });
   bookmarks.forEach(function(u){ items.push({ label: u, sub: u, tag: 'Bookmark', url: u }); });
-  items.push({ label: 'Aplikasi Rust Maker', sub: SITE + '/', tag: 'Situs ini', url: SITE + '/' });
+  items.push({ label: 'RustBrowser', sub: SITE + '/', tag: 'Situs ini', url: SITE + '/' });
   items.push({ label: 'Output terakhir', sub: SITE + '/output', tag: '', url: SITE + '/output' });
   historyGlobal.forEach(function(u){
     if(u === SITE + '/' || u === SITE + '/output') return;
@@ -533,10 +659,11 @@ function renderOverlay(){
   items.forEach(function(it){
     if(shown >= 6) return;
     if(q && shown > 0 && it.tag !== '' && it.label.toLowerCase().indexOf(q) === -1 && it.sub.toLowerCase().indexOf(q) === -1) return;
-    overlayEl.appendChild(omniItem(it.label, it.sub, it.tag, it.url));
+    omniItems.push(it);
+    overlayEl.appendChild(omniItem(it.label, it.sub, it.tag, it.url, shown));
     shown++;
   });
-  if(shown === 0) overlayEl.appendChild(omniItem('Buka ' + typed, resolveUrl(typed), '', resolveUrl(typed)));
+  if(shown === 0){ var fb = { label: 'Buka ' + typed, sub: resolveUrl(typed), tag: '', url: resolveUrl(typed) }; omniItems.push(fb); overlayEl.appendChild(omniItem(fb.label, fb.sub, fb.tag, fb.url, 0)); }
 }
 
 function fmtSize(b){ return b > 1024 ? (b/1024).toFixed(1) + ' KB' : b + ' B'; }
@@ -612,14 +739,101 @@ urlInput.addEventListener('focus', function(){ renderOverlay(); overlayEl.hidden
 urlInput.addEventListener('input', function(){ renderOverlay(); overlayEl.hidden = false; });
 urlInput.addEventListener('blur', function(){ setTimeout(function(){ overlayEl.hidden = true; }, 180); });
 urlInput.addEventListener('keydown', function(e){
-  if(e.key === 'Enter'){ navigate(urlInput.value); urlInput.blur(); }
-  else if(e.key === 'Escape'){ overlayEl.hidden = true; var t = activeTab(); if(t) urlInput.value = t.url; urlInput.blur(); }
+  if(e.key === 'ArrowDown'){
+    e.preventDefault();
+    if(overlayEl.hidden){ renderOverlay(); overlayEl.hidden = false; }
+    if(omniItems.length){ omniSelected = Math.min(omniItems.length - 1, omniSelected + 1); highlightOmni(); }
+  } else if(e.key === 'ArrowUp'){
+    e.preventDefault();
+    if(omniItems.length){ omniSelected = Math.max(-1, omniSelected - 1); highlightOmni(); }
+  } else if(e.key === 'Enter'){
+    if(omniSelected >= 0 && omniItems[omniSelected]) navigate(omniItems[omniSelected].url);
+    else navigate(urlInput.value);
+    urlInput.blur();
+  } else if(e.key === 'Escape'){
+    overlayEl.hidden = true; omniSelected = -1;
+    var t = activeTab(); if(t) urlInput.value = t.url; urlInput.blur();
+  }
 });
 window.addEventListener('message', function(e){
   if(!e.data || typeof e.data !== 'object') return;
   if(e.data.type === 'rust-maker-nav') navigate(String(e.data.href || ''));
   else if(e.data.type === 'rust-maker-back') goBack();
 });
+function hostCall(fnName, a, b){
+  try{
+    if(window.ipc && typeof window.ipc[fnName] === 'function'){
+      if(a === undefined) window.ipc[fnName]();
+      else if(b === undefined) window.ipc[fnName](a);
+      else window.ipc[fnName](a, b);
+      return true;
+    }
+  }catch(e){}
+  return false;
+}
+function closeMenu(){ var p = el('menuPanel'); if(p) p.hidden = true; }
+function updateMenuState(){
+  var ds = el('desktopState');
+  if(ds) ds.textContent = desktopMode ? 'Aktif' : 'Nonaktif';
+  var btns = document.querySelectorAll('.segBtn');
+  for(var i = 0; i < btns.length; i++) btns[i].classList.toggle('active', btns[i].dataset.engine === searchEngine);
+}
+function currentFullUrl(){
+  var t = activeTab();
+  return t ? 'https://' + t.url : SITE + '/';
+}
+el('menuBtn').addEventListener('click', function(e){
+  e.stopPropagation();
+  updateMenuState();
+  var p = el('menuPanel');
+  p.hidden = !p.hidden;
+});
+document.addEventListener('click', function(e){
+  var p = el('menuPanel');
+  if(p && !p.hidden && !p.contains(e.target)) p.hidden = true;
+});
+el('menuNewTab').addEventListener('click', function(){
+  closeMenu(); newTab(); renderActive(); urlInput.focus(); urlInput.select();
+});
+el('menuDesktop').addEventListener('click', function(){
+  desktopMode = !desktopMode;
+  storageSet('rustbrowser-desktop', desktopMode ? 'true' : 'false');
+  saveUiState(); updateMenuState();
+  hostCall('setDesktopMode', desktopMode);
+  closeMenu();
+});
+el('menuFind').addEventListener('click', function(){ closeMenu(); hostCall('showFind'); });
+el('menuZoomIn').addEventListener('click', function(){ closeMenu(); hostCall('zoomIn'); });
+el('menuZoomOut').addEventListener('click', function(){ closeMenu(); hostCall('zoomOut'); });
+el('menuShare').addEventListener('click', function(){
+  var t = activeTab(); closeMenu();
+  hostCall('sharePage', t ? t.title : 'RustBrowser', currentFullUrl());
+});
+el('menuCopy').addEventListener('click', function(){ closeMenu(); hostCall('copyText', currentFullUrl(), 'URL tersalin'); });
+el('menuExternal').addEventListener('click', function(){ closeMenu(); hostCall('openExternal', currentFullUrl()); });
+el('menuClearDownloads').addEventListener('click', function(){
+  downloads = []; renderDownloads(); saveUiState(); closeMenu();
+});
+el('menuClearData').addEventListener('click', function(){
+  if(!confirm('Hapus bookmark dan riwayat penelusuran yang tersimpan?')) return;
+  bookmarks = []; historyGlobal = []; saveUiState();
+  var bm = el('bookmarkBtn'); if(bm) bm.classList.remove('active');
+  closeMenu();
+});
+el('menuCloseTabs').addEventListener('click', function(){
+  tabs = []; activeTabId = null;
+  newTab(); renderActive(); closeMenu();
+  urlInput.focus(); urlInput.select();
+});
+var segBtns = document.querySelectorAll('.segBtn');
+for(var segI = 0; segI < segBtns.length; segI++){
+  segBtns[segI].addEventListener('click', function(){
+    searchEngine = this.dataset.engine;
+    saveUiState(); updateMenuState();
+  });
+}
+var __restoredState = false;
+try{ __restoredState = loadUiState(); }catch(e){}
 if(START_OUTPUT && START_OUTPUT.trim()){
   addDownload('output.txt', START_OUTPUT, 'text/plain');
   addDownload('halaman.html', START_PAGE || '', 'text/html');
@@ -631,7 +845,7 @@ function __androidBack(){
   return true;
 }
 window.__androidBack = __androidBack;
-newTab(SITE + '/');
+if(!__restoredState) newTab(SITE + '/');
 renderDownloads();
 renderActive();
 </script>

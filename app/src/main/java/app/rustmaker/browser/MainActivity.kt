@@ -1,4 +1,4 @@
-// Rust Maker Browser untuk Android.
+// RustBrowser untuk Android.
 //
 // Pasangan dari src/bin/browser.rs versi desktop (WebView2):
 // shell browser.html dimuat di WebView atas, situs eksternal dimuat
@@ -20,6 +20,8 @@ import android.app.DownloadManager
 import android.content.BroadcastReceiver
 import android.content.ContentValues
 import android.content.Context
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
@@ -62,6 +64,8 @@ class MainActivity : Activity() {
     private var externalActive = false
     private var externalTopCss = 87.0
     private var density = 1f
+    private var mobileUserAgent = ""
+    private var desktopMode = false
 
     private var filePathCallback: ValueCallback<Array<Uri>>? = null
     private val downloadUrlsById = mutableMapOf<Long, String>()
@@ -114,6 +118,81 @@ class MainActivity : Activity() {
             if (message.isNullOrBlank()) return
             runOnUiThread { handleHostMessage(message) }
         }
+
+        @android.webkit.JavascriptInterface
+        fun setDesktopMode(enabled: Boolean) {
+            runOnUiThread {
+                desktopMode = enabled
+                if (::contentWebView.isInitialized) {
+                    contentWebView.settings.userAgentString = if (enabled) {
+                        DESKTOP_USER_AGENT
+                    } else if (mobileUserAgent.isNotBlank()) {
+                        mobileUserAgent
+                    } else {
+                        contentWebView.settings.userAgentString
+                    }
+                    if (externalActive) contentWebView.reload()
+                }
+            }
+        }
+
+        @android.webkit.JavascriptInterface
+        fun showFind() {
+            runOnUiThread {
+                if (::contentWebView.isInitialized && externalActive) {
+                    contentWebView.showFindDialog("", true)
+                } else {
+                    Toast.makeText(this@MainActivity, "Buka halaman web dulu untuk mencari teks", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+
+        @android.webkit.JavascriptInterface
+        fun zoomIn() {
+            runOnUiThread { if (::contentWebView.isInitialized) contentWebView.zoomIn() }
+        }
+
+        @android.webkit.JavascriptInterface
+        fun zoomOut() {
+            runOnUiThread { if (::contentWebView.isInitialized) contentWebView.zoomOut() }
+        }
+
+        @android.webkit.JavascriptInterface
+        fun sharePage(title: String?, url: String?) {
+            if (url.isNullOrBlank()) return
+            runOnUiThread {
+                val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                    type = "text/plain"
+                    putExtra(Intent.EXTRA_SUBJECT, title?.takeIf { it.isNotBlank() } ?: "RustBrowser")
+                    putExtra(Intent.EXTRA_TEXT, url)
+                }
+                this@MainActivity.startActivity(Intent.createChooser(sendIntent, "Bagikan halaman"))
+            }
+        }
+
+        @android.webkit.JavascriptInterface
+        fun copyText(text: String?, label: String?) {
+            if (text.isNullOrBlank()) return
+            runOnUiThread {
+                val clipboard = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
+                clipboard.setPrimaryClip(ClipData.newPlainText("RustBrowser", text))
+                Toast.makeText(this@MainActivity, label?.takeIf { it.isNotBlank() } ?: "Tersalin", Toast.LENGTH_SHORT).show()
+            }
+        }
+
+        @android.webkit.JavascriptInterface
+        fun openExternal(url: String?) {
+            if (url.isNullOrBlank()) return
+            runOnUiThread {
+                try {
+                    val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
+                    intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    this@MainActivity.startActivity(intent)
+                } catch (e: Exception) {
+                    Toast.makeText(this@MainActivity, "Tidak ada aplikasi untuk membuka URL ini", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
     }
 
     inner class DownloadBridge {
@@ -123,6 +202,28 @@ class MainActivity : Activity() {
             Thread {
                 saveDataUrlInBackground(name, dataUrl, sourceUrl ?: "")
             }.start()
+        }
+    }
+
+    private fun storePrefs() = getSharedPreferences("rustbrowser_state", Context.MODE_PRIVATE)
+
+    inner class StoreBridge {
+        @android.webkit.JavascriptInterface
+        fun getItem(key: String?): String? {
+            if (key.isNullOrBlank()) return null
+            return storePrefs().getString(key, null)
+        }
+
+        @android.webkit.JavascriptInterface
+        fun setItem(key: String?, value: String?) {
+            if (key.isNullOrBlank() || value == null) return
+            storePrefs().edit().putString(key, value).apply()
+        }
+
+        @android.webkit.JavascriptInterface
+        fun removeItem(key: String?) {
+            if (key.isNullOrBlank()) return
+            storePrefs().edit().remove(key).apply()
         }
     }
 
@@ -383,6 +484,20 @@ class MainActivity : Activity() {
                     )
                     true
                 }
+                KeyEvent.KEYCODE_F -> {
+                    if (::contentWebView.isInitialized && externalActive) {
+                        contentWebView.showFindDialog("", true)
+                    }
+                    true
+                }
+                KeyEvent.KEYCODE_EQUALS -> {
+                    if (::contentWebView.isInitialized) contentWebView.zoomIn()
+                    true
+                }
+                KeyEvent.KEYCODE_MINUS -> {
+                    if (::contentWebView.isInitialized) contentWebView.zoomOut()
+                    true
+                }
                 KeyEvent.KEYCODE_W -> {
                     evalShell("if (window.closeTab) window.closeTab(window.activeTabId);")
                     true
@@ -443,12 +558,13 @@ class MainActivity : Activity() {
             setSupportZoom(false)
             javaScriptCanOpenWindowsAutomatically = true
             setSupportMultipleWindows(true)
-            userAgentString = "$userAgentString RustMakerBrowser/1.0"
+            userAgentString = "$userAgentString RustBrowser/1.1.0"
         }
         webView.webViewClient = shellClient
         webView.webChromeClient = chromeClient
         webView.addJavascriptInterface(IpcBridge(), "ipc")
         webView.addJavascriptInterface(DownloadBridge(), "hostDl")
+        webView.addJavascriptInterface(StoreBridge(), "hostStore")
         webView.setDownloadListener(downloadListenerFor(webView))
     }
 
@@ -470,12 +586,17 @@ class MainActivity : Activity() {
             if (isAndroid26OrNewer()) {
                 safeBrowsingEnabled = true
             }
-            userAgentString = "$userAgentString RustMakerBrowser/1.0"
+            userAgentString = "$userAgentString RustBrowser/1.1.0"
         }
         CookieManager.getInstance().setAcceptThirdPartyCookies(webView, true)
+        mobileUserAgent = webView.settings.userAgentString
+        desktopMode = storePrefs().getString("rustbrowser-desktop", null) == "true"
+        if (desktopMode) {
+            webView.settings.userAgentString = DESKTOP_USER_AGENT
+        }
         webView.webViewClient = contentClient
         webView.webChromeClient = chromeClient
-        webView.addJavascriptInterface(IpcBridge(), "ipc")
+        // Situs eksternal hanya diberi hostDl (unduhan blob), tanpa ipc/hostStore.
         webView.addJavascriptInterface(DownloadBridge(), "hostDl")
         webView.setDownloadListener(downloadListenerFor(webView))
     }
@@ -484,6 +605,19 @@ class MainActivity : Activity() {
         return DownloadListener { url, userAgent, contentDisposition, mimeType, contentLength ->
             handleDownload(source, url, userAgent, contentDisposition, mimeType, contentLength)
         }
+    }
+
+    private fun fullUrlFromHostless(url: String): String {
+        if (isHttpUrl(url) || url.startsWith("about:") || url.startsWith("data:")) return url
+        val first = url.split('/')[0]
+        val isLocal = first == "localhost" ||
+            first.startsWith("localhost:") ||
+            first.startsWith("[::1]") ||
+            first.startsWith("127.") ||
+            first.startsWith("192.168.") ||
+            first.startsWith("10.") ||
+            Regex("^172\\.(1[6-9]|2[0-9]|3[0-1])\\.").containsMatchIn(first)
+        return if (isLocal) "http://$url" else "https://$url"
     }
 
     private fun handleHostMessage(message: String) {
@@ -500,7 +634,7 @@ class MainActivity : Activity() {
                         if (top != null) externalTopCss = top
                         externalActive = true
                         applyLayout()
-                        val fullUrl = if (isHttpUrl(url)) url else "https://$url"
+                        val fullUrl = fullUrlFromHostless(url)
                         contentWebView.loadUrl(fullUrl)
                     }
                 }
@@ -528,7 +662,7 @@ class MainActivity : Activity() {
         if (url.isBlank()) return
         externalActive = true
         applyLayout()
-        val fullUrl = if (isHttpUrl(url)) url else "https://$url"
+        val fullUrl = fullUrlFromHostless(url)
         contentWebView.loadUrl(fullUrl)
     }
 
@@ -789,9 +923,9 @@ class MainActivity : Activity() {
             "<style>body{font-family:Arial,sans-serif;margin:0;background:#fff;color:#202124}" +
             ".wrap{max-width:520px;margin:70px auto;padding:0 24px}" +
             ".wrap h1{font-size:23px;font-weight:500}.wrap p{color:#5f6368;line-height:1.6}" +
-            ".url{color:#80868b;font-size:12px;word-break:break-all}</style></head><body>" +
+            ".url{color:#80868b;font-size:12px;word-break:break-all}button{background:#1a73e8;color:#fff;border:0;border-radius:8px;padding:9px 18px;font-size:14px;cursor:pointer;margin-top:10px}</style></head><body>" +
             "<div class=\"wrap\"><h1>Situs ini tidak dapat dijangkau</h1><p>$message</p>" +
-            "<p class=\"url\">$url</p></div></body></html>"
+            "<p class=\"url\">$url</p><button onclick=\"location.reload()\">Muat ulang</button></div></body></html>"
     }
 
     private fun escapeHtml(text: String): String {
@@ -847,5 +981,7 @@ class MainActivity : Activity() {
         private const val REQUEST_FILE_CHOOSER = 1001
         private const val REQUEST_NOTIFICATIONS = 1002
         private const val REQUEST_STORAGE = 1003
+        private const val DESKTOP_USER_AGENT =
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36"
     }
 }
