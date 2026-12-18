@@ -90,6 +90,8 @@
   .menuHead span { color:#f74c00; }
   .menuItem { display:flex; align-items:center; justify-content:space-between; gap:10px; width:100%; padding:9px 10px; border:none; border-radius:9px; background:transparent; color:#e8eaed; font-size:13px; text-align:left; cursor:pointer; font-family:inherit; }
   .menuItem:hover { background:#3c4043; }
+  .menuItem:disabled { opacity:.35; cursor:default; }
+  .menuItem:disabled:hover { background:transparent; }
   .menuState { color:#8ab4f8; font-size:11.5px; font-weight:700; flex:0 0 auto; }
   .menuHint { color:#9aa0a6; font-size:11px; flex:0 0 auto; }
   .menuLabel { font-size:11px; font-weight:700; color:#9aa0a6; padding:10px 10px 5px; text-transform:uppercase; letter-spacing:.06em; }
@@ -108,14 +110,10 @@
 <div class="tabStrip" id="tabStrip"></div>
 <div class="toolbarWrap" id="toolbarWrap">
   <div class="toolbar">
-    <button class="navBtn" id="backBtn" title="Kembali"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"></path></svg></button>
-    <button class="navBtn" id="fwdBtn" title="Maju"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M9 5l7 7-7 7"></path></svg></button>
-    <button class="navBtn" id="reloadBtn" title="Muat ulang"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M20 12a8 8 0 1 1-2.3-5.6"></path><path d="M20 3v4h-4"></path></svg></button>
     <button class="navBtn" id="homeBtn" title="Beranda"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 11l8-7 8 7"></path><path d="M6 9.5V20h12V9.5"></path></svg></button>
     <div class="urlWrap">
       <span class="omniLockIcon" id="omniIcon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><rect x="4" y="10" width="16" height="10" rx="2"></rect><path d="M8 10V7a4 4 0 0 1 8 0v3"></path></svg></span>
       <input id="urlInput" spellcheck="false" autocomplete="off" autocapitalize="off" autocorrect="off" inputmode="url" placeholder="Telusuri atau ketik URL">
-      <button class="omniAction" id="bookmarkBtn" title="Bookmark tab ini"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round"><path d="M12 3.4l2.5 5.2 5.7.8-4.1 4 1 5.7-5.1-2.7-5.1 2.7 1-5.7-4.1-4 5.7-.8z"></path></svg></button>
     </div>
     <div class="dlWrap">
       <button class="navBtn" id="downloadBtn" title="Unduhan"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11"></path><path d="M6.5 10.5L12 16l5.5-5.5"></path><path d="M4 20h16"></path></svg></button>
@@ -133,6 +131,11 @@
   </div>
   <div class="menuPanel" id="menuPanel" hidden>
     <div class="menuHead"><span>R</span>ustBrowser</div>
+    <button class="menuItem" id="menuBack"><span>Kembali</span></button>
+    <button class="menuItem" id="menuForward"><span>Maju</span></button>
+    <button class="menuItem" id="menuReload"><span>Muat ulang</span><span class="menuHint">Ctrl+R</span></button>
+    <button class="menuItem" id="menuBookmark"><span>Bookmark halaman ini</span><span class="menuState" id="bookmarkState">Nonaktif</span></button>
+    <div class="menuSep"></div>
     <button class="menuItem" id="menuNewTab"><span>Tab baru</span><span class="menuHint">Ctrl+T</span></button>
     <button class="menuItem" id="menuDesktop"><span>Mode desktop</span><span class="menuState" id="desktopState">Nonaktif</span></button>
     <button class="menuItem" id="menuFind"><span>Cari di halaman</span><span class="menuHint">Ctrl+F</span></button>
@@ -151,7 +154,7 @@
     <button class="menuItem" id="menuClearDownloads"><span>Bersihkan daftar unduhan</span></button>
     <button class="menuItem" id="menuClearData"><span>Bersihkan riwayat &amp; bookmark</span></button>
     <button class="menuItem" id="menuCloseTabs"><span>Tutup semua tab</span></button>
-    <div class="menuAbout">RustBrowser 1.1.0 &bull; Android WebView<br>Tab, bookmark, riwayat &amp; unduhan tersimpan otomatis.</div>
+    <div class="menuAbout">RustBrowser 1.1.1 &bull; Android WebView<br>Tab, bookmark, riwayat &amp; unduhan tersimpan otomatis.</div>
   </div>
 </div>
 <iframe id="pageFrame" sandbox="allow-scripts allow-modals allow-downloads" title="Halaman web"></iframe>
@@ -318,14 +321,15 @@ function stopLoadProgress(){
   if(rb) rb.classList.remove('spinning');
   if(loadTimer){ clearTimeout(loadTimer); loadTimer = null; }
 }
-var bookmarkBtnEl = el('bookmarkBtn');
+var bookmarkBtnEl = el('menuBookmark');
 if(bookmarkBtnEl) bookmarkBtnEl.addEventListener('click', function(){
   var t = activeTab();
   if(!t) return;
   var i = bookmarks.indexOf(t.url);
   if(i === -1) bookmarks.push(t.url); else bookmarks.splice(i, 1);
-  this.classList.toggle('active', i === -1);
   saveUiState();
+  updateMenuNavState();
+  closeMenu();
 });
 var expectHostNav = null;
 function __hostNav(rawUrl){
@@ -346,14 +350,11 @@ function __hostNav(rawUrl){
   }
   expectHostNav = null;
   if(document.activeElement !== urlInput) urlInput.value = t.url;
-  el('backBtn').disabled = t.hIndex <= 0;
-  el('fwdBtn').disabled = t.hIndex >= t.history.length - 1;
+  updateMenuNavState();
   var oi = el('omniIcon');
   if(oi) oi.innerHTML = parseUrl(t.url).host !== SITE
     ? '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><rect x="4" y="10" width="16" height="10" rx="2"></rect><path d="M8 10V7a4 4 0 0 1 8 0v3"></path></svg>'
     : '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="11" cy="11" r="7"></circle><path d="M20 20l-3.8-3.8"></path></svg>';
-  var bm = el('bookmarkBtn');
-  if(bm) bm.classList.toggle('active', bookmarks.indexOf(t.url) !== -1);
   renderTabs();
 }
 function __hostDownload(url, path, ok){
@@ -563,10 +564,7 @@ function renderActive(){
   if(oi) oi.innerHTML = pp.host !== SITE
     ? '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><rect x="4" y="10" width="16" height="10" rx="2"></rect><path d="M8 10V7a4 4 0 0 1 8 0v3"></path></svg>'
     : '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="11" cy="11" r="7"></circle><path d="M20 20l-3.8-3.8"></path></svg>';
-  var bm = el('bookmarkBtn');
-  if(bm) bm.classList.toggle('active', bookmarks.indexOf(t.url) !== -1);
-  el('backBtn').disabled = t.hIndex <= 0;
-  el('fwdBtn').disabled = t.hIndex >= t.history.length - 1;
+  updateMenuNavState();
   historyGlobal = [t.url].concat(historyGlobal.filter(function(u){ return u !== t.url; })).slice(0, 8);
   renderTabs();
 }
@@ -721,9 +719,6 @@ function renderDownloads(){
   });
 }
 
-el('backBtn').addEventListener('click', goBack);
-el('fwdBtn').addEventListener('click', goForward);
-el('reloadBtn').addEventListener('click', reloadPage);
 el('homeBtn').addEventListener('click', function(){ navigate(SITE + '/'); });
 el('downloadBtn').addEventListener('click', function(e){
   e.stopPropagation();
@@ -772,7 +767,17 @@ function hostCall(fnName, a, b){
   return false;
 }
 function closeMenu(){ var p = el('menuPanel'); if(p) p.hidden = true; }
+function updateMenuNavState(){
+  var t = activeTab();
+  var backEl = el('menuBack'), fwdEl = el('menuForward'), reloadEl = el('menuReload');
+  if(backEl) backEl.disabled = !t || t.hIndex <= 0;
+  if(fwdEl) fwdEl.disabled = !t || t.hIndex >= t.history.length - 1;
+  if(reloadEl) reloadEl.disabled = !t;
+  var bs = el('bookmarkState');
+  if(bs) bs.textContent = (t && bookmarks.indexOf(t.url) !== -1) ? 'Aktif' : 'Nonaktif';
+}
 function updateMenuState(){
+  updateMenuNavState();
   var ds = el('desktopState');
   if(ds) ds.textContent = desktopMode ? 'Aktif' : 'Nonaktif';
   var btns = document.querySelectorAll('.segBtn');
@@ -795,6 +800,9 @@ document.addEventListener('click', function(e){
 el('menuNewTab').addEventListener('click', function(){
   closeMenu(); newTab(); renderActive(); urlInput.focus(); urlInput.select();
 });
+el('menuBack').addEventListener('click', function(){ closeMenu(); goBack(); });
+el('menuForward').addEventListener('click', function(){ closeMenu(); goForward(); });
+el('menuReload').addEventListener('click', function(){ closeMenu(); reloadPage(); });
 el('menuDesktop').addEventListener('click', function(){
   desktopMode = !desktopMode;
   storageSet('rustbrowser-desktop', desktopMode ? 'true' : 'false');
@@ -817,7 +825,7 @@ el('menuClearDownloads').addEventListener('click', function(){
 el('menuClearData').addEventListener('click', function(){
   if(!confirm('Hapus bookmark dan riwayat penelusuran yang tersimpan?')) return;
   bookmarks = []; historyGlobal = []; saveUiState();
-  var bm = el('bookmarkBtn'); if(bm) bm.classList.remove('active');
+  updateMenuNavState();
   closeMenu();
 });
 el('menuCloseTabs').addEventListener('click', function(){

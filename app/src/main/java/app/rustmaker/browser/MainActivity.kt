@@ -558,7 +558,7 @@ class MainActivity : Activity() {
             setSupportZoom(false)
             javaScriptCanOpenWindowsAutomatically = true
             setSupportMultipleWindows(true)
-            userAgentString = "$userAgentString RustBrowser/1.1.0"
+            userAgentString = "$userAgentString RustBrowser/1.1.1"
         }
         webView.webViewClient = shellClient
         webView.webChromeClient = chromeClient
@@ -586,7 +586,7 @@ class MainActivity : Activity() {
             if (isAndroid26OrNewer()) {
                 safeBrowsingEnabled = true
             }
-            userAgentString = "$userAgentString RustBrowser/1.1.0"
+            userAgentString = "$userAgentString RustBrowser/1.1.1"
         }
         CookieManager.getInstance().setAcceptThirdPartyCookies(webView, true)
         mobileUserAgent = webView.settings.userAgentString

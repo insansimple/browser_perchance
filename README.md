@@ -4,7 +4,7 @@ Browser Android lengkap berbasis Kotlin + Android WebView, hasil perubahan
 dari browser Windows Rust Maker (WebView2/tao/wry). Shell-nya file yang
 sama, `browser.html`: tab ala Chrome (bisa tambah, tutup, dan
 drag-reorder), URL bar dengan overlay saran/bookmark/riwayat, tombol
-back/forward/reload/home, panel unduhan, serta situs internal
+beranda di toolbar (navigasi lain di menu titik tiga), panel unduhan, serta situs internal
 `rustbrowser.app` dengan halaman `/`, `/output`, dan `/newtab`.
 
 Perbedaannya hanya di host-nya:
@@ -30,7 +30,8 @@ Perbedaannya hanya di host-nya:
   membuka halaman internal. Bisa pilih mesin telusur Google /
   DuckDuckGo / Bing di menu ⋮. Navigasi overlay dengan keyboard
   (↑/↓ + Enter) juga bisa.
-- **Menu ⋮ lengkap**: tab baru, mode desktop (user-agent desktop,
+- **Menu ⋮ lengkap**: kembali, maju, muat ulang, bookmark halaman ini,
+  tab baru, mode desktop (user-agent desktop,
   tersimpan), cari di halaman (Ctrl+F), perbesar/perkecil halaman,
   bagikan halaman, salin URL, buka di browser lain, bersihkan daftar
   unduhan, bersihkan riwayat & bookmark, tutup semua tab.
@@ -149,6 +150,6 @@ di-ignore: `*.keystore`, `*.jks`, `keystore.properties`, folder `signing/`).
 
 Repo ini adalah kelanjutan dari versi desktop (Rust + WebView2) yang
 diarsipkan di branch `desktop-windows`. Nama aplikasi sebelumnya
-"Rust Maker Browser", sekarang **RustBrowser** (v1.1.0). ID aplikasi
+"Rust Maker Browser", sekarang **RustBrowser** (v1.1.1). ID aplikasi
 (`app.rustmaker.browser`) sengaja tidak diganti agar APK baru bisa
 mengupdate APK lama.
