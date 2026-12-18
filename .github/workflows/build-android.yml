@@ -29,13 +29,16 @@ jobs:
       # Opsional: signing release hanya jalan bila secret keystore diisi.
       # Tanpa secret, APK release bertanda app-release-unsigned.apk.
       - name: Siapkan signing release (opsional)
-        if: ${{ secrets.ANDROID_KEYSTORE_BASE64 != '' }}
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           ANDROID_STORE_PASSWORD: ${{ secrets.ANDROID_STORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
+          if [ -z "$ANDROID_KEYSTORE_BASE64" ]; then
+            echo "Secret ANDROID_KEYSTORE_BASE64 kosong - signing release dilewati (APK release unsigned)."
+            exit 0
+          fi
           mkdir -p signing
           printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > signing/release.keystore
           {
