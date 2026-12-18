@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/rootLayout"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="#202124"
+    android:fitsSystemWindows="true"
+    android:orientation="vertical">
+
+    <!-- Shell browser.html: tab + toolbar. Tingginya dikecilkan host
+         setinggi toolbar saat situs eksternal aktif (sama seperti versi
+         desktop WebView2). -->
+    <WebView
+        android:id="@+id/shellWebView"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:contentDescription="Toolbar browser" />
+
+    <!-- Konten situs eksternal, dimuat top-level (bukan iframe) supaya
+         situs yang menolak embed seperti Google tetap bisa dibuka. -->
+    <WebView
+        android:id="@+id/contentWebView"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:background="#ffffff"
+        android:contentDescription="Halaman web"
+        android:visibility="gone" />
+</LinearLayout>

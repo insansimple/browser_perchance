@@ -2,9 +2,10 @@
 <html lang="id">
 <head>
 <meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Rust Maker Browser</title>
 <style>
-  * { box-sizing: border-box; }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
   html, body { margin:0; padding:0; height:100%; }
   body { font-family: "Segoe UI", Arial, sans-serif; background:#202124; color:#e8eaed; display:flex; flex-direction:column; overflow:hidden; }
   button, input { font-family: inherit; }
@@ -575,6 +576,12 @@ function renderDownloads(){
       var btn = document.createElement('button');
       btn.className = 'dlBtn'; btn.textContent = 'Unduh';
       btn.addEventListener('click', function(){
+        if(window.hostDl && window.hostDl.saveDataUrl && dl.blob){
+          var reader = new FileReader();
+          reader.onload = function(){ window.hostDl.saveDataUrl(dl.name, String(reader.result), ''); };
+          reader.readAsDataURL(dl.blob);
+          return;
+        }
         var a = document.createElement('a');
         a.href = URL.createObjectURL(dl.blob);
         a.download = dl.name;
@@ -617,6 +624,13 @@ if(START_OUTPUT && START_OUTPUT.trim()){
   addDownload('output.txt', START_OUTPUT, 'text/plain');
   addDownload('halaman.html', START_PAGE || '', 'text/html');
 }
+function __androidBack(){
+  var t = activeTab();
+  if(!t || t.hIndex <= 0) return false;
+  goBack();
+  return true;
+}
+window.__androidBack = __androidBack;
 newTab(SITE + '/');
 renderDownloads();
 renderActive();

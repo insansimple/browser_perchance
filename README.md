@@ -1,78 +1,131 @@
-# rust-maker-app — Rust Maker Browser (aplikasi browser Windows)
+# Rust Maker Browser — Android
 
-Hasil export ini adalah APLIKASI BROWSER-nya sendiri, bukan sekadar satu halaman.
-.exe yang dihasilkan membuka browser ala Chrome yang dibuat dengan Rust +
-Microsoft Edge WebView2: lengkap dengan tab (bisa tambah & tutup tab),
-URL bar dengan overlay saran/riwayat (omnibox), tombol navigasi
-back/forward/reload/home, dan panel unduhan.
+Versi Android dari browser Windows Rust Maker (WebView2/tao/wry).
+Shell browser-nya file yang sama persis, `browser.html`: tab ala Chrome
+(bisa tambah, tutup, dan drag-reorder), URL bar dengan overlay
+saran/bookmark/riwayat, tombol back/forward/reload/home, panel unduhan,
+serta situs internal `rust-maker.app` dengan halaman `/`, `/output`,
+dan `/newtab`.
 
-Halaman awal browser ini adalah hasil program Rust-mu dari editor Rust Maker
-(src\main.rs mencetak ui.html). Di dalam browser, halaman lain bisa dibuka
-lewat URL bar; situs rust-maker.app menyediakan / (halaman awalmu),
-/output (output mentah program), dan /newtab.
+Perbedaannya hanya di host-nya:
 
-Situs eksternal seperti google.com dibuka top-level oleh host Rust ke
-WebView anak kedua di bawah toolbar (bukan iframe), karena Google menolak
-di-embed lewat header X-Frame-Options. Di preview editor browser biasa,
-google.com tetap tidak bisa tampil di dalam iframe.
+- **Desktop**: Rust + tao + WebView2 (2 WebView: shell + konten).
+- **Android (repo ini)**: Kotlin + Android WebView (juga 2 WebView:
+  shell `browser.html` di atas, konten situs eksternal top-level di
+  bawah toolbar). Situs eksternal dimuat top-level, bukan iframe,
+  karena Google dkk. menolak di-embed lewat `X-Frame-Options`.
+- Protokol IPC dari `browser.html` tidak berubah
+  (`rust-maker-load:`, `rust-maker-hide:`, `back/forward/reload`) —
+  di Android `window.ipc` diimplementasikan sebagai
+  `JavascriptInterface` bernama `ipc`.
 
-## Cara menjalankan di Windows (jadi .exe browser)
+## Fitur khusus Android
 
-1. Install Rust dulu (sekali saja): buka https://rustup.rs lalu unduh & jalankan rustup-init.exe
-2. Klik dua kali file **build.bat**
-3. Tunggu sampai tertulis SELESAI — aplikasi browser ada di folder **dist** sebagai **rust-maker-browser.exe**
-4. Klik dua kali file .exe tersebut. Jendela browser akan terbuka (WebView2).
+- Tombol Back HP mengikuti riwayat tab (bukan langsung keluar aplikasi).
+- `window.open` / tautan target "_blank" dibuka di tab yang sama.
+- Upload file dari situs (file chooser Android).
+- Unduhan jaringan lewat DownloadManager (muncul di notifikasi sistem
+  dan folder `Downloads`, tercatat di panel Unduhan browser).
+- Unduhan `blob:`/`data:` disimpan lewat MediaStore ke folder Downloads.
+- Tautan non-HTTP (`tel:`, `mailto:`, `intent:`, market, dll.) diteruskan
+  ke aplikasi terkait.
+- Halaman error bawaan bila situs tidak terjangkau / sertifikat SSL invalid.
+- Shortcut keyboard fisik: Ctrl+L (fokus URL bar), Ctrl+T (tab baru),
+  Ctrl+R (reload), Ctrl+W (tutup tab).
+- Minimum Android 7.0 (API 24). Situs HTTP biasa tetap boleh dibuka.
 
-Catatan: WebView2 Runtime biasanya sudah ada di Windows 11 / Windows 10 terbaru.
-Bila jendela kosong, install dari https://developer.microsoft.com/en-us/microsoft-edge/webview2/
+## Cara memasang (tanpa build sendiri)
+
+1. Buka tab **Actions** di repo ini, pilih run workflow
+   **Build Android APK** terbaru yang berstatus sukses.
+2. Bagian **Artifacts** → unduh `rust-maker-browser-android-debug`.
+3. Ekstrak ZIP-nya, kirim `app-debug.apk` ke HP, lalu ketuk untuk memasang
+   (izinkan "install dari sumber tidak dikenal" bila diminta).
+   APK debug langsung bisa dipasang; APK release butuh signing
+   (lihat bawah) agar bisa dipasang.
+
+## Build sendiri
+
+Butuh JDK 17 dan Android SDK 35. Cara termudah: buka folder ini di
+**Android Studio**, tunggu Gradle sync, lalu Run / Build → Build APK.
+Lewat terminal:
+
+    gradlew.bat assembleDebug     (Windows)
+    ./gradlew assembleDebug       (Linux/macOS)
+
+Hasilnya: `app\build\outputs\apk\debug\app-debug.apk`.
+Di Windows, klik dua kali `build-apk.bat` — APK akan disalin ke
+folder `dist\rust-maker-browser.apk`.
+
+## Build otomatis GitHub Actions
+
+Workflow `.github/workflows/build-android.yml` berjalan di
+`ubuntu-latest` setiap push ke `main` (dan bisa dijalankan manual dari
+tab Actions): memasang Java 17 + Android SDK, menjalankan
+`assembleDebug` dan `assembleRelease`, lalu mengunggah kedua APK
+sebagai artifact.
+
+### Signing release (opsional)
+
+Tanpa secret berikut, APK release berstatus unsigned
+(`app-release-unsigned.apk`, tidak bisa dipasang). Untuk menandatangani
+secara otomatis, tambahkan secret repo (Settings → Secrets and
+variables → Actions):
+
+| Secret | Isi |
+|---|---|
+| `ANDROID_KEYSTORE_BASE64` | File keystore `.keystore` yang di-base64 |
+| `ANDROID_STORE_PASSWORD` | Password keystore |
+| `ANDROID_KEY_ALIAS` | Alias key di dalam keystore |
+| `ANDROID_KEY_PASSWORD` | Password key tersebut |
+
+Contoh membuat base64 keystore (Linux/macOS/Git Bash):
+
+    base64 -w 0 release.keystore
+
+Di PowerShell:
+
+    [Convert]::ToBase64String([IO.File]::ReadAllBytes("release.keystore"))
+
+Untuk build lokal, buat file `keystore.properties` di folder project
+(sudah masuk `.gitignore`, jangan pernah di-commit):
+
+    storeFile=C:\path\release.keystore
+    storePassword=...
+    keyAlias=...
+    keyPassword=...
+
+Keystore yang hilang tidak bisa diganti untuk update aplikasi yang sama
+di Play Store — simpan baik-baik dan jangan commit ke repo (sudah
+di-ignore: `*.keystore`, `*.jks`, `keystore.properties`, folder `signing/`).
 
 ## Struktur project
 
-    Cargo.toml           -> pengaturan project & library (tao + wry)
-    src\main.rs           -> KODE PROGRAMMU dari editor Rust Maker (cetak halaman awal)
-    src\bin\browser.rs   -> host aplikasi browser WebView2 (jangan diubah manual)
-    browser.html         -> aplikasi browsernya: tab, URL bar, navigasi, unduhan
-    ui.html              -> halaman awal hasil programmu (dibuat saat export)
-    build.bat            -> sekali klik jadi .exe browser
-    target\              -> hasil kompilasi (dibuat otomatis)
-    dist\                -> rust-maker-browser.exe hasil build.bat
-    .github/workflows/build-windows.yml -> build otomatis di GitHub (Actions)
+    app/src/main/java/app/rustmaker/browser/MainActivity.kt
+        -> host Android: dua WebView, IPC, unduhan, file chooser, popup
+    app/src/main/assets/browser.html
+        -> shell browser (sama dengan versi desktop, + viewport mobile,
+           helper tombol Back, dan unduhan blob via bridge hostDl)
+    app/src/main/res/       -> layout, tema, ikon launcher per densitas
+    app/build.gradle.kts    -> konfigurasi aplikasi + signing opsional
+    build-apk.bat           -> build APK sekali klik di Windows
+    .github/workflows/build-android.yml -> build APK otomatis di GitHub
 
-## Mengubah aplikasi
+## Catatan / batasan (sama seperti versi desktop)
 
-Ubah kode di src\main.rs hanya mengubah versi konsolnya (`cargo run`).
-Untuk memperbarui halaman awal .exe, buka kembali project-mu di Rust Maker (browser),
-edit kodenya, lalu Export Windows lagi — ui.html & browser.html akan dibuat ulang.
+- Tab, bookmark, dan riwayat masih disimpan di memori — hilang saat
+  aplikasi ditutup. Unduhan yang sudah tersimpan di folder Downloads
+  tetap ada.
+- Satu WebView konten dipakai bersama semua tab, jadi berpindah ke tab
+  lain yang berisi situs eksternal akan memuat ulang halamannya.
+- Overlay omnibox dan panel unduhan berada di WebView shell; saat situs
+  eksternal aktif WebView shell setinggi toolbar sehingga overlay yang
+  menjorok ke bawah bisa terpotong.
 
-## Cara manual (jika suka terminal)
+## Pindah dari repo versi Windows
 
-    cargo run                        -> menjalankan src\main.rs (versi konsol)
-    cargo run --release --bin browser -> menjalankan aplikasi browsernya
-    cargo build --release            -> hasil jadi ada di target\release\
-## Pakai GitHub (simpan kode + build .exe otomatis)
-
-Project ini project Rust biasa, jadi bisa disimpan di GitHub:
-
-1. Buat repository baru di GitHub (kosong, tanpa README awal).
-2. Extract ZIP ini, lalu di dalam folder project jalankan di terminal:
-
-       git init
-       git add .
-       git commit -m "Rust Maker Browser"
-       git branch -M main
-       git remote add origin <URL-REPO-KAMU>
-       git push -u origin main
-
-   Atau upload file satu per satu lewat web GitHub (Add file -> Upload files).
-   File .gitignore sudah disertakan: folder target dan dist tidak ikut ter-push.
-3. Buka repo di GitHub -> tab Actions. Workflow
-   .github/workflows/build-windows.yml berjalan di windows-latest, menjalankan
-   cargo build --release --bin browser, dan menyimpan hasilnya sebagai artifact.
-4. Unduh .exe-nya: tab Actions -> run terbaru -> bagian Artifacts ->
-   rust-maker-browser-windows -> rust-maker-browser.exe.
-
-Workflow berjalan otomatis setiap push, dan bisa juga dijalankan manual dari
-tab Actions (tombol Run workflow). Cara ini untuk menyimpan kode dan build di
-GitHub. Di editor Rust Maker ada tombol GitHub yang bisa push kode, build di
-Actions, dan mengunduh .exe langsung tanpa extract/recompile lokal.
-
+Repo ini adalah kelanjutan dari versi desktop (Rust + WebView2).
+Sebelum menimpa branch `main` dengan isi repo ini, disarankan membuat
+branch/tag arsip, misalnya `desktop-windows`, dari commit terakhir
+versi desktop — supaya build `.exe` lama tetap bisa diakses dari
+tab Actions.

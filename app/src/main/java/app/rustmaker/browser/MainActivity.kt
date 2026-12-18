@@ -1,0 +1,852 @@
+// Rust Maker Browser untuk Android.
+//
+// Pasangan dari src/bin/browser.rs versi desktop (WebView2):
+// shell browser.html dimuat di WebView atas, situs eksternal dimuat
+// top-level di WebView kedua di bawah toolbar (bukan iframe), supaya
+// situs yang menolak embed seperti Google tetap bisa dibuka.
+//
+// Protokol IPC dari browser.html persis sama seperti versi desktop:
+//   window.ipc.postMessage("rust-maker-load:<url>|<top>|<width>|<height>")
+//   window.ipc.postMessage("rust-maker-hide:<top>|<width>|<height>")
+//   window.ipc.postMessage("rust-maker-back" | "rust-maker-forward" | "rust-maker-reload")
+// Host membalas lewat window.__hostNav(url) dan
+// window.__hostDownload(url, path, ok) di shell.
+
+package app.rustmaker.browser
+
+import android.Manifest
+import android.app.Activity
+import android.app.DownloadManager
+import android.content.BroadcastReceiver
+import android.content.ContentValues
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.content.pm.PackageManager
+import android.content.res.Configuration
+import android.graphics.Bitmap
+import android.net.Uri
+import android.os.Bundle
+import android.os.Environment
+import android.os.Message
+import android.provider.MediaStore
+import android.util.Base64
+import android.view.KeyEvent
+import android.view.View
+import android.view.ViewGroup
+import android.webkit.CookieManager
+import android.webkit.DownloadListener
+import android.webkit.FileChooserParams
+import android.webkit.SslErrorHandler
+import android.webkit.URLUtil
+import android.webkit.ValueCallback
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
+import android.webkit.WebResourceRequest
+import android.webkit.WebSettings
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import android.widget.LinearLayout
+import android.widget.Toast
+import android.window.OnBackInvokedCallback
+import android.window.OnBackInvokedDispatcher
+import java.io.File
+import java.io.FileOutputStream
+import org.json.JSONObject
+
+class MainActivity : Activity() {
+
+    private lateinit var rootLayout: LinearLayout
+    private lateinit var shellWebView: WebView
+    private lateinit var contentWebView: WebView
+
+    private var externalActive = false
+    private var externalTopCss = 87.0
+    private var density = 1f
+
+    private var filePathCallback: ValueCallback<Array<Uri>>? = null
+    private val downloadUrlsById = mutableMapOf<Long, String>()
+
+    private val downloadCompleteReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            val id = intent?.getLongExtra(DownloadManager.EXTRA_DOWNLOAD_ID, -1L) ?: -1L
+            if (id < 0L) return
+            val originalUrl = downloadUrlsById.remove(id) ?: ""
+            var ok = false
+            var path = ""
+            try {
+                val manager = getSystemService(DOWNLOAD_SERVICE) as DownloadManager
+                val cursor = manager.query(DownloadManager.Query().setFilterById(id))
+                cursor?.use {
+                    if (it.moveToFirst()) {
+                        val statusIndex = it.getColumnIndex(DownloadManager.COLUMN_STATUS)
+                        if (statusIndex >= 0) {
+                            ok = it.getInt(statusIndex) == DownloadManager.STATUS_SUCCESSFUL
+                        }
+                        val fileIndex = it.getColumnIndex(DownloadManager.COLUMN_LOCAL_FILENAME)
+                        if (fileIndex >= 0) {
+                            path = it.getString(fileIndex) ?: path
+                        }
+                        if (path.isBlank()) {
+                            val uriIndex = it.getColumnIndex(DownloadManager.COLUMN_LOCAL_URI)
+                            if (uriIndex >= 0) {
+                                val uriString = it.getString(uriIndex)
+                                if (!uriString.isNullOrBlank()) {
+                                    path = try {
+                                        Uri.parse(uriString).path ?: uriString
+                                    } catch (e: Exception) {
+                                        uriString
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            } catch (e: Exception) {
+                ok = false
+            }
+            notifyHostDownload(originalUrl, path, ok)
+        }
+    }
+
+    inner class IpcBridge {
+        @android.webkit.JavascriptInterface
+        fun postMessage(message: String?) {
+            if (message.isNullOrBlank()) return
+            runOnUiThread { handleHostMessage(message) }
+        }
+    }
+
+    inner class DownloadBridge {
+        @android.webkit.JavascriptInterface
+        fun saveDataUrl(name: String?, dataUrl: String?, sourceUrl: String?) {
+            if (name.isNullOrBlank() || dataUrl.isNullOrBlank()) return
+            Thread {
+                saveDataUrlInBackground(name, dataUrl, sourceUrl ?: "")
+            }.start()
+        }
+    }
+
+    private val shellClient = object : WebViewClient() {
+        override fun onReceivedError(
+            view: WebView?,
+            request: WebResourceRequest?,
+            error: WebResourceError?
+        ) {
+            if (request?.isForMainFrame == true) {
+                Toast.makeText(
+                    this@MainActivity,
+                    "Gagal memuat tampilan browser",
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
+        }
+    }
+
+    private val contentClient = object : WebViewClient() {
+        override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
+            if (!url.isNullOrBlank() && isHttpUrl(url)) {
+                this@MainActivity.notifyHostNav(url)
+            }
+        }
+
+        override fun doUpdateVisitedHistory(
+            view: WebView?,
+            url: String?,
+            isReload: Boolean
+        ) {
+            if (!url.isNullOrBlank() && isHttpUrl(url)) {
+                this@MainActivity.notifyHostNav(url)
+            }
+        }
+
+        override fun shouldOverrideUrlLoading(
+            view: WebView?,
+            request: WebResourceRequest?
+        ): Boolean {
+            val url = request?.url?.toString() ?: return false
+            return this@MainActivity.handleNonHttpScheme(url)
+        }
+
+        override fun onReceivedError(
+            view: WebView?,
+            request: WebResourceRequest?,
+            error: WebResourceError?
+        ) {
+            if (request?.isForMainFrame == true && view != null) {
+                val url = request.url?.toString() ?: ""
+                val message = error?.description?.toString()?.ifBlank { null }
+                    ?: "Situs tidak dapat dijangkau."
+                view.loadDataWithBaseURL(
+                    null,
+                    this@MainActivity.errorHtml(this@MainActivity.escapeHtml(url), this@MainActivity.escapeHtml(message)),
+                    "text/html",
+                    "UTF-8",
+                    null
+                )
+            }
+        }
+
+        override fun onReceivedSslError(
+            view: WebView?,
+            handler: SslErrorHandler?,
+            error: android.net.http.SslError?
+        ) {
+            handler?.cancel()
+            view?.loadDataWithBaseURL(
+                null,
+                this@MainActivity.errorHtml(
+                    this@MainActivity.escapeHtml(error?.url ?: ""),
+                    "Sertifikat SSL situs ini tidak valid sehingga halaman diblokir."
+                ),
+                "text/html",
+                "UTF-8",
+                null
+            )
+        }
+    }
+
+    private val chromeClient = object : WebChromeClient() {
+        override fun onProgressChanged(view: WebView?, newProgress: Int) {
+            if (newProgress >= 100 && ::contentWebView.isInitialized && view === contentWebView) {
+                this@MainActivity.evalShell("window.stopLoadProgress && window.stopLoadProgress();")
+            }
+        }
+
+        override fun onShowFileChooser(
+            webView: WebView,
+            filePathCallback: ValueCallback<Array<Uri>>,
+            fileChooserParams: FileChooserParams
+        ): Boolean {
+            this@MainActivity.filePathCallback?.onReceiveValue(null)
+            this@MainActivity.filePathCallback = filePathCallback
+            return try {
+                val intent = fileChooserParams.createIntent()
+                this@MainActivity.startActivityForResult(intent, REQUEST_FILE_CHOOSER)
+                true
+            } catch (e: Exception) {
+                this@MainActivity.filePathCallback = null
+                filePathCallback.onReceiveValue(null)
+                false
+            }
+        }
+
+        override fun onCreateWindow(
+            webView: WebView,
+            isDialog: Boolean,
+            isUserGesture: Boolean,
+            resultMsg: Message
+        ): Boolean {
+            val popupWebView = WebView(this@MainActivity)
+            popupWebView.settings.javaScriptEnabled = true
+            popupWebView.settings.setSupportMultipleWindows(true)
+            popupWebView.webViewClient = object : WebViewClient() {
+                override fun shouldOverrideUrlLoading(
+                    view: WebView?,
+                    request: WebResourceRequest?
+                ): Boolean {
+                    val url = request?.url?.toString() ?: return false
+                    if (isHttpUrl(url)) {
+                        this@MainActivity.loadExternalUrl(url)
+                        popupWebView.post { popupWebView.destroy() }
+                        return true
+                    }
+                    return false
+                }
+
+                override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
+                    if (!url.isNullOrBlank() && isHttpUrl(url)) {
+                        this@MainActivity.loadExternalUrl(url)
+                        popupWebView.post { popupWebView.destroy() }
+                    }
+                }
+            }
+            popupWebView.webChromeClient = object : WebChromeClient() {
+                override fun onCloseWindow(window: WebView?) {
+                    window?.destroy()
+                }
+            }
+
+            val transport = resultMsg.obj as? WebView.WebViewTransport ?: return false
+            transport.webView = popupWebView
+            transport.sendToTarget()
+            return true
+        }
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        density = resources.displayMetrics.density
+
+        if (BuildConfig.DEBUG) {
+            WebView.setWebContentsDebuggingEnabled(true)
+        }
+
+        requestInitialPermissions()
+
+        setContentView(R.layout.activity_main)
+        rootLayout = findViewById(R.id.rootLayout)
+        shellWebView = findViewById(R.id.shellWebView)
+        contentWebView = findViewById(R.id.contentWebView)
+
+        configureShellWebView(shellWebView)
+        configureContentWebView(contentWebView)
+        registerDownloadReceiver()
+
+        if (isAndroid13OrNewer()) {
+            onBackInvokedDispatcher.registerOnBackInvokedCallback(
+                OnBackInvokedDispatcher.PRIORITY_DEFAULT,
+                object : OnBackInvokedCallback {
+                    override fun onBackInvoked() {
+                        handleBack()
+                    }
+                }
+            )
+        }
+
+        shellWebView.loadUrl("file:///android_asset/browser.html")
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        density = resources.displayMetrics.density
+        applyLayout()
+    }
+
+    override fun onPause() {
+        super.onPause()
+        if (::shellWebView.isInitialized) shellWebView.onPause()
+        if (::contentWebView.isInitialized) contentWebView.onPause()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (::shellWebView.isInitialized) shellWebView.onResume()
+        if (::contentWebView.isInitialized) contentWebView.onResume()
+    }
+
+    override fun onDestroy() {
+        try {
+            unregisterReceiver(downloadCompleteReceiver)
+        } catch (e: Exception) {
+            // Receiver memang belum terdaftar.
+        }
+        filePathCallback?.onReceiveValue(null)
+        filePathCallback = null
+        if (::contentWebView.isInitialized) contentWebView.destroy()
+        if (::shellWebView.isInitialized) shellWebView.destroy()
+        super.onDestroy()
+    }
+
+    @Suppress("DEPRECATION")
+    override fun onBackPressed() {
+        handleBack()
+    }
+
+    private fun handleBack() {
+        if (!::shellWebView.isInitialized) {
+            finish()
+            return
+        }
+        shellWebView.evaluateJavascript(
+            "window.__androidBack ? window.__androidBack().toString() : 'false'"
+        ) { result ->
+            val handledByShell = result != null && result.contains("true")
+            if (handledByShell) return@evaluateJavascript
+            if (::contentWebView.isInitialized && externalActive && contentWebView.canGoBack()) {
+                contentWebView.goBack()
+                return@evaluateJavascript
+            }
+            finish()
+        }
+    }
+
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (event.action == KeyEvent.ACTION_DOWN && event.isCtrlPressed) {
+            val handled = when (event.keyCode) {
+                KeyEvent.KEYCODE_R -> {
+                    evalShell("window.reloadPage && window.reloadPage();")
+                    true
+                }
+                KeyEvent.KEYCODE_T -> {
+                    evalShell(
+                        "if (window.newTab) { window.newTab(); " +
+                            "if (window.renderActive) window.renderActive(); " +
+                            "var i = document.getElementById('urlInput'); " +
+                            "if (i) { i.focus(); i.select(); } }"
+                    )
+                    true
+                }
+                KeyEvent.KEYCODE_L -> {
+                    evalShell(
+                        "var i = document.getElementById('urlInput'); " +
+                            "if (i) { i.focus(); i.select(); }"
+                    )
+                    true
+                }
+                KeyEvent.KEYCODE_W -> {
+                    evalShell("if (window.closeTab) window.closeTab(window.activeTabId);")
+                    true
+                }
+                else -> false
+            }
+            if (handled) return true
+        }
+        return super.dispatchKeyEvent(event)
+    }
+
+    @Suppress("DEPRECATION")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != REQUEST_FILE_CHOOSER) return
+
+        val callback = filePathCallback
+        filePathCallback = null
+        if (callback == null) return
+
+        var results: Array<Uri>? = null
+        if (resultCode == RESULT_OK && data != null) {
+            val clipData = data.clipData
+            if (clipData != null) {
+                val uris = mutableListOf<Uri>()
+                for (i in 0 until clipData.itemCount) {
+                    clipData.getItemAt(i).uri?.let { uris.add(it) }
+                }
+                if (uris.isNotEmpty()) results = uris.toTypedArray()
+            } else {
+                data.data?.let { results = arrayOf(it) }
+            }
+        }
+        callback.onReceiveValue(results)
+    }
+
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        // Izin ditolak bukan fatal: unduhan network tetap lewat DownloadManager,
+        // hanya penyimpanan blob di Android lama yang tidak bisa dilakukan.
+    }
+
+    @Suppress("DEPRECATION")
+    private fun configureShellWebView(webView: WebView) {
+        webView.setBackgroundColor(0xFF202124.toInt())
+        webView.settings.apply {
+            javaScriptEnabled = true
+            domStorageEnabled = true
+            databaseEnabled = true
+            allowFileAccess = true
+            allowContentAccess = true
+            allowFileAccessFromFileURLs = true
+            allowUniversalAccessFromFileURLs = true
+            setSupportZoom(false)
+            javaScriptCanOpenWindowsAutomatically = true
+            setSupportMultipleWindows(true)
+            userAgentString = "$userAgentString RustMakerBrowser/1.0"
+        }
+        webView.webViewClient = shellClient
+        webView.webChromeClient = chromeClient
+        webView.addJavascriptInterface(IpcBridge(), "ipc")
+        webView.addJavascriptInterface(DownloadBridge(), "hostDl")
+        webView.setDownloadListener(downloadListenerFor(webView))
+    }
+
+    private fun configureContentWebView(webView: WebView) {
+        webView.settings.apply {
+            javaScriptEnabled = true
+            domStorageEnabled = true
+            databaseEnabled = true
+            allowFileAccess = false
+            allowContentAccess = true
+            loadsImagesAutomatically = true
+            mediaPlaybackRequiresUserGesture = false
+            setSupportZoom(true)
+            builtInZoomControls = true
+            displayBuiltInZoomControls = false
+            javaScriptCanOpenWindowsAutomatically = true
+            setSupportMultipleWindows(true)
+            mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+            if (isAndroid26OrNewer()) {
+                safeBrowsingEnabled = true
+            }
+            userAgentString = "$userAgentString RustMakerBrowser/1.0"
+        }
+        CookieManager.getInstance().setAcceptThirdPartyCookies(webView, true)
+        webView.webViewClient = contentClient
+        webView.webChromeClient = chromeClient
+        webView.addJavascriptInterface(IpcBridge(), "ipc")
+        webView.addJavascriptInterface(DownloadBridge(), "hostDl")
+        webView.setDownloadListener(downloadListenerFor(webView))
+    }
+
+    private fun downloadListenerFor(source: WebView): DownloadListener {
+        return DownloadListener { url, userAgent, contentDisposition, mimeType, contentLength ->
+            handleDownload(source, url, userAgent, contentDisposition, mimeType, contentLength)
+        }
+    }
+
+    private fun handleHostMessage(message: String) {
+        when {
+            message.startsWith("rust-maker-load:") -> {
+                // Format: <url>|<top>|<width>|<height>. URL boleh mengandung '|',
+                // jadi tiga field terakhir yang diambil sebagai angka.
+                val rest = message.removePrefix("rust-maker-load:")
+                val parts = rest.split("|")
+                if (parts.size >= 4) {
+                    val top = parts[parts.size - 3].toDoubleOrNull()
+                    val url = parts.dropLast(3).joinToString("|")
+                    if (!url.isBlank()) {
+                        if (top != null) externalTopCss = top
+                        externalActive = true
+                        applyLayout()
+                        val fullUrl = if (isHttpUrl(url)) url else "https://$url"
+                        contentWebView.loadUrl(fullUrl)
+                    }
+                }
+            }
+            message.startsWith("rust-maker-hide:") -> {
+                val rest = message.removePrefix("rust-maker-hide:")
+                val top = rest.split("|").firstOrNull()?.toDoubleOrNull()
+                if (top != null) externalTopCss = top
+                externalActive = false
+                applyLayout()
+            }
+            message == "rust-maker-back" -> {
+                if (contentWebView.canGoBack()) contentWebView.goBack()
+            }
+            message == "rust-maker-forward" -> {
+                if (contentWebView.canGoForward()) contentWebView.goForward()
+            }
+            message == "rust-maker-reload" -> {
+                if (externalActive) contentWebView.reload()
+            }
+        }
+    }
+
+    private fun loadExternalUrl(url: String) {
+        if (url.isBlank()) return
+        externalActive = true
+        applyLayout()
+        val fullUrl = if (isHttpUrl(url)) url else "https://$url"
+        contentWebView.loadUrl(fullUrl)
+    }
+
+    private fun applyLayout() {
+        if (!::rootLayout.isInitialized || !::shellWebView.isInitialized) return
+        if (externalActive) {
+            val toolbarHeightPx = (externalTopCss * density)
+                .toInt()
+                .coerceAtLeast((48 * density).toInt())
+            shellWebView.layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                toolbarHeightPx
+            )
+        } else {
+            shellWebView.layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                0
+            ).apply { weight = 1f }
+        }
+        contentWebView.visibility = if (externalActive) View.VISIBLE else View.GONE
+        contentWebView.layoutParams = LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            0
+        ).apply { weight = 1f }
+        rootLayout.requestLayout()
+    }
+
+    private fun evalShell(script: String) {
+        if (!::shellWebView.isInitialized) return
+        runOnUiThread {
+            shellWebView.evaluateJavascript(script, null)
+        }
+    }
+
+    private fun notifyHostNav(url: String) {
+        evalShell("window.__hostNav && window.__hostNav(${JSONObject.quote(url)});")
+    }
+
+    private fun notifyHostDownload(url: String, path: String, ok: Boolean) {
+        val okText = if (ok) "true" else "false"
+        evalShell(
+            "window.__hostDownload && window.__hostDownload(" +
+                "${JSONObject.quote(url)},${JSONObject.quote(path)},$okText);"
+        )
+    }
+
+    private fun handleNonHttpScheme(url: String): Boolean {
+        if (isHttpUrl(url) || url.startsWith("about:") || url.startsWith("data:") ||
+            url.startsWith("blob:") || url.startsWith("file:")
+        ) {
+            return false
+        }
+        return try {
+            val intent = if (url.startsWith("intent:")) {
+                Intent.parseUri(url, Intent.URI_INTENT_SCHEME)
+            } else {
+                Intent(Intent.ACTION_VIEW, Uri.parse(url))
+            }
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            startActivity(intent)
+            true
+        } catch (e: Exception) {
+            Toast.makeText(this, "Tidak ada aplikasi untuk membuka tautan ini", Toast.LENGTH_SHORT).show()
+            true
+        }
+    }
+
+    private fun handleDownload(
+        source: WebView,
+        url: String?,
+        userAgent: String?,
+        contentDisposition: String?,
+        mimeType: String?,
+        contentLength: Long
+    ) {
+        if (url.isNullOrBlank()) return
+
+        if (url.startsWith("blob:") || url.startsWith("data:")) {
+            val guessed = URLUtil.guessFileName(url, contentDisposition, mimeType) ?: "download"
+            val filename = ensureExtension(sanitizeFilename(guessed), mimeType)
+            if (url.startsWith("data:")) {
+                Thread { saveDataUrlInBackground(filename, url, url) }.start()
+            } else {
+                saveBlobFromWebView(source, url, filename)
+            }
+            return
+        }
+
+        if (!isHttpUrl(url)) {
+            Toast.makeText(this, "Jenis unduhan tidak didukung", Toast.LENGTH_SHORT).show()
+            return
+        }
+
+        val guessed = URLUtil.guessFileName(url, contentDisposition, mimeType) ?: "download"
+        val filename = ensureExtension(sanitizeFilename(guessed), mimeType)
+        try {
+            val request = DownloadManager.Request(Uri.parse(url))
+            if (!mimeType.isNullOrBlank()) {
+                request.setMimeType(mimeType)
+            }
+            if (!userAgent.isNullOrBlank()) {
+                request.addRequestHeader("User-Agent", userAgent)
+            }
+            val cookie = CookieManager.getInstance().getCookie(url)
+            if (!cookie.isNullOrBlank()) {
+                request.addRequestHeader("Cookie", cookie)
+            }
+            request.setTitle(filename)
+            request.setDescription(url)
+            request.setNotificationVisibility(
+                DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED
+            )
+            request.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, filename)
+            val manager = getSystemService(DOWNLOAD_SERVICE) as DownloadManager
+            val downloadId = manager.enqueue(request)
+            downloadUrlsById[downloadId] = url
+            Toast.makeText(this, "Mengunduh $filename", Toast.LENGTH_SHORT).show()
+        } catch (e: Exception) {
+            Toast.makeText(this, "Unduhan gagal dimulai", Toast.LENGTH_SHORT).show()
+            notifyHostDownload(url, "", false)
+        }
+    }
+
+    private fun saveBlobFromWebView(source: WebView, blobUrl: String, filename: String) {
+        val script =
+            "(function(){try{fetch(${JSONObject.quote(blobUrl)})" +
+                ".then(function(r){return r.blob();})" +
+                ".then(function(b){var reader=new FileReader();" +
+                "reader.onload=function(){if(window.hostDl){window.hostDl.saveDataUrl(" +
+                "${JSONObject.quote(filename)},reader.result,${JSONObject.quote(blobUrl)});}};" +
+                "reader.readAsDataURL(b);})" +
+                ".catch(function(){});}catch(e){}})();"
+        runOnUiThread {
+            source.evaluateJavascript(script, null)
+        }
+    }
+
+    private fun saveDataUrlInBackground(filename: String, dataUrl: String, sourceUrl: String) {
+        val commaIndex = dataUrl.indexOf(',')
+        if (commaIndex < 0) {
+            notifyHostDownload(sourceUrl.ifBlank { filename }, "", false)
+            return
+        }
+        val header = dataUrl.substring(0, commaIndex)
+        val mimeType = header.removePrefix("data:").substringBefore(';')
+            .ifBlank { "application/octet-stream" }
+        val cleanName = ensureExtension(sanitizeFilename(filename), mimeType)
+        val bytes = try {
+            Base64.decode(dataUrl.substring(commaIndex + 1), Base64.DEFAULT)
+        } catch (e: IllegalArgumentException) {
+            notifyHostDownload(sourceUrl.ifBlank { cleanName }, "", false)
+            return
+        }
+
+        val savedPath = try {
+            saveBytesToDownloads(cleanName, bytes, mimeType)
+        } catch (e: Exception) {
+            ""
+        }
+        if (savedPath.isBlank()) {
+            notifyHostDownload(sourceUrl.ifBlank { cleanName }, "", false)
+        } else {
+            notifyHostDownload(sourceUrl.ifBlank { cleanName }, savedPath, true)
+            runOnUiThread {
+                Toast.makeText(this, "Tersimpan di folder Downloads", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun saveBytesToDownloads(filename: String, bytes: ByteArray, mimeType: String): String {
+        if (isAndroid29OrNewer()) {
+            val values = ContentValues().apply {
+                put(MediaStore.Downloads.DISPLAY_NAME, filename)
+                put(MediaStore.Downloads.MIME_TYPE, mimeType)
+                put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS)
+                put(MediaStore.Downloads.IS_PENDING, 1)
+            }
+            val uri = contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+                ?: throw IllegalStateException("insert gagal")
+            contentResolver.openOutputStream(uri)?.use { it.write(bytes) }
+                ?: throw IllegalStateException("output stream gagal")
+
+            val updateValues = ContentValues().apply {
+                put(MediaStore.Downloads.IS_PENDING, 0)
+            }
+            contentResolver.update(uri, updateValues, null, null)
+
+            var displayName = filename
+            contentResolver.query(
+                uri,
+                arrayOf(MediaStore.Downloads.DISPLAY_NAME),
+                null,
+                null,
+                null
+            )?.use { cursor ->
+                if (cursor.moveToFirst()) {
+                    val nameIndex = cursor.getColumnIndex(MediaStore.Downloads.DISPLAY_NAME)
+                    if (nameIndex >= 0) {
+                        displayName = cursor.getString(nameIndex) ?: displayName
+                    }
+                }
+            }
+            val dir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
+            return File(dir, displayName).absolutePath
+        }
+
+        if (checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) !=
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            throw SecurityException("izin tulis storage belum diberikan")
+        }
+        val dir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
+        dir.mkdirs()
+        var candidate = File(dir, filename)
+        if (candidate.exists()) {
+            val stem = candidate.nameWithoutExtension.ifBlank { "download" }
+            val extension = candidate.extension
+            var i = 1
+            do {
+                val nextName = if (extension.isBlank()) "$stem ($i)" else "$stem ($i).$extension"
+                candidate = File(dir, nextName)
+                i++
+            } while (candidate.exists() && i < 1000)
+        }
+        FileOutputStream(candidate).use { it.write(bytes) }
+        return candidate.absolutePath
+    }
+
+    private fun registerDownloadReceiver() {
+        val filter = IntentFilter(DownloadManager.ACTION_DOWNLOAD_COMPLETE)
+        if (isAndroid13OrNewer()) {
+            registerReceiver(downloadCompleteReceiver, filter, Context.RECEIVER_EXPORTED)
+        } else {
+            registerReceiver(downloadCompleteReceiver, filter)
+        }
+    }
+
+    private fun requestInitialPermissions() {
+        if (isAndroid13OrNewer() &&
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) !=
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), REQUEST_NOTIFICATIONS)
+        }
+        if (!isAndroid29OrNewer() &&
+            checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) !=
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            requestPermissions(arrayOf(Manifest.permission.WRITE_EXTERNAL_STORAGE), REQUEST_STORAGE)
+        }
+    }
+
+    private fun errorHtml(url: String, message: String): String {
+        return "<!DOCTYPE html><html lang=\"id\"><head><meta charset=\"utf-8\">" +
+            "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">" +
+            "<title>$url</title>" +
+            "<style>body{font-family:Arial,sans-serif;margin:0;background:#fff;color:#202124}" +
+            ".wrap{max-width:520px;margin:70px auto;padding:0 24px}" +
+            ".wrap h1{font-size:23px;font-weight:500}.wrap p{color:#5f6368;line-height:1.6}" +
+            ".url{color:#80868b;font-size:12px;word-break:break-all}</style></head><body>" +
+            "<div class=\"wrap\"><h1>Situs ini tidak dapat dijangkau</h1><p>$message</p>" +
+            "<p class=\"url\">$url</p></div></body></html>"
+    }
+
+    private fun escapeHtml(text: String): String {
+        return text
+            .replace("&", "&amp;")
+            .replace("<", "&lt;")
+            .replace(">", "&gt;")
+            .replace("\"", "&quot;")
+    }
+
+    private fun sanitizeFilename(raw: String?): String {
+        var name = (raw ?: "download").trim()
+        name = name.replace(Regex("[\\\\/:*?\"<>|\\u0000-\\u001F]"), "_")
+        name = name.trim('.', ' ')
+        if (name.isBlank()) name = "download"
+        if (name.length > 180) name = name.take(180)
+        return name
+    }
+
+    private fun ensureExtension(name: String, mimeType: String?): String {
+        if (File(name).extension.isNotBlank()) return name
+        return "$name.${extensionForMime(mimeType)}"
+    }
+
+    private fun extensionForMime(mimeType: String?): String {
+        val mime = (mimeType ?: "").substringBefore(';').trim().lowercase()
+        return when {
+            mime.contains("png") -> "png"
+            mime.contains("jpeg") || mime.contains("jpg") -> "jpg"
+            mime.contains("gif") -> "gif"
+            mime.contains("webp") -> "webp"
+            mime.contains("svg") -> "svg"
+            mime.contains("pdf") -> "pdf"
+            mime.contains("zip") -> "zip"
+            mime.contains("html") -> "html"
+            mime.contains("text/plain") -> "txt"
+            mime.contains("json") -> "json"
+            mime.contains("mp4") -> "mp4"
+            mime.contains("mpeg") || mime.contains("mp3") -> "mp3"
+            else -> "bin"
+        }
+    }
+
+    private fun isHttpUrl(url: String): Boolean {
+        return url.startsWith("http://") || url.startsWith("https://")
+    }
+
+    private fun isAndroid26OrNewer(): Boolean = android.os.Build.VERSION.SDK_INT >= 26
+    private fun isAndroid29OrNewer(): Boolean = android.os.Build.VERSION.SDK_INT >= 29
+    private fun isAndroid13OrNewer(): Boolean = android.os.Build.VERSION.SDK_INT >= 33
+
+    companion object {
+        private const val REQUEST_FILE_CHOOSER = 1001
+        private const val REQUEST_NOTIFICATIONS = 1002
+        private const val REQUEST_STORAGE = 1003
+    }
+}
