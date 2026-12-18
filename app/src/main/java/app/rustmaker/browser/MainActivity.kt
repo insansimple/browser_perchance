@@ -47,7 +47,7 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
-import android.widget.LinearLayout
+import android.widget.FrameLayout
 import android.widget.Toast
 import android.window.OnBackInvokedCallback
 import android.window.OnBackInvokedDispatcher
@@ -57,7 +57,7 @@ import org.json.JSONObject
 
 class MainActivity : Activity() {
 
-    private lateinit var rootLayout: LinearLayout
+    private lateinit var rootLayout: FrameLayout
     private lateinit var shellWebView: WebView
     private lateinit var contentWebView: WebView
 
@@ -546,7 +546,12 @@ class MainActivity : Activity() {
 
     @Suppress("DEPRECATION")
     private fun configureShellWebView(webView: WebView) {
-        webView.setBackgroundColor(0xFF202124.toInt())
+        // Transparan: shell melayang sebagai overlay di atas konten.
+        // Saat situs eksternal aktif body browser.html juga transparan
+        // (class ext), jadi halaman terlihat menembus area kosong shell
+        // di sekeliling panel yang terbuka. Mode internal tidak berubah
+        // karena body-nya sendiri #202124.
+        webView.setBackgroundColor(0x00000000)
         webView.settings.apply {
             javaScriptEnabled = true
             domStorageEnabled = true
@@ -558,7 +563,7 @@ class MainActivity : Activity() {
             setSupportZoom(false)
             javaScriptCanOpenWindowsAutomatically = true
             setSupportMultipleWindows(true)
-            userAgentString = "$userAgentString RustBrowser/1.1.2"
+            userAgentString = "$userAgentString RustBrowser/1.1.3"
         }
         webView.webViewClient = shellClient
         webView.webChromeClient = chromeClient
@@ -586,7 +591,7 @@ class MainActivity : Activity() {
             if (isAndroid26OrNewer()) {
                 safeBrowsingEnabled = true
             }
-            userAgentString = "$userAgentString RustBrowser/1.1.2"
+            userAgentString = "$userAgentString RustBrowser/1.1.3"
         }
         CookieManager.getInstance().setAcceptThirdPartyCookies(webView, true)
         mobileUserAgent = webView.settings.userAgentString
@@ -683,25 +688,26 @@ class MainActivity : Activity() {
 
     private fun applyLayout() {
         if (!::rootLayout.isInitialized || !::shellWebView.isInitialized) return
-        if (externalActive) {
-            val toolbarHeightPx = (externalTopCss * density)
+        // FrameLayout: konten selalu penuh satu layar di lapisan bawah,
+        // shell di lapisan atas. Mengubah tinggi shell (mis. diperluas
+        // oleh rust-maker-shell: selagi menu terbuka) hanya menimpa
+        // konten sebagai overlay — halaman tidak terdorong/bergeser.
+        val shellHeight = if (externalActive) {
+            (externalTopCss * density)
                 .toInt()
                 .coerceAtLeast((48 * density).toInt())
-            shellWebView.layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                toolbarHeightPx
-            )
         } else {
-            shellWebView.layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                0
-            ).apply { weight = 1f }
+            ViewGroup.LayoutParams.MATCH_PARENT
         }
-        contentWebView.visibility = if (externalActive) View.VISIBLE else View.GONE
-        contentWebView.layoutParams = LinearLayout.LayoutParams(
+        shellWebView.layoutParams = FrameLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT,
-            0
-        ).apply { weight = 1f }
+            shellHeight
+        )
+        contentWebView.visibility = if (externalActive) View.VISIBLE else View.GONE
+        contentWebView.layoutParams = FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.MATCH_PARENT
+        )
         rootLayout.requestLayout()
     }
 

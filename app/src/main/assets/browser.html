@@ -104,6 +104,12 @@
   .urlOverlay::-webkit-scrollbar, .dlList::-webkit-scrollbar, .menuPanel::-webkit-scrollbar, .tabStrip::-webkit-scrollbar { width:8px; height:8px; }
   .urlOverlay::-webkit-scrollbar-thumb, .dlList::-webkit-scrollbar-thumb, .menuPanel::-webkit-scrollbar-thumb { background:#4a4d52; border-radius:4px; }
   #pageFrame { flex:1 1 auto; min-height:0; width:100%; border:none; background:#fff; display:block; }
+  /* Mode eksternal: shell adalah overlay transparan di atas WebView
+     konten host, jadi area kosong shell di sekeliling panel tembus
+     pandang ke halaman dan halaman tidak bergeser sama sekali. */
+  html.ext { background:transparent; }
+  body.ext { background:transparent; }
+  body.ext #pageFrame { display:none; }
 </style>
 </head>
 <body>
@@ -154,7 +160,7 @@
     <button class="menuItem" id="menuClearDownloads"><span>Bersihkan daftar unduhan</span></button>
     <button class="menuItem" id="menuClearData"><span>Bersihkan riwayat &amp; bookmark</span></button>
     <button class="menuItem" id="menuCloseTabs"><span>Tutup semua tab</span></button>
-    <div class="menuAbout">RustBrowser 1.1.2 &bull; Android WebView<br>Tab, bookmark, riwayat &amp; unduhan tersimpan otomatis.</div>
+    <div class="menuAbout">RustBrowser 1.1.3 &bull; Android WebView<br>Tab, bookmark, riwayat &amp; unduhan tersimpan otomatis.</div>
   </div>
 </div>
 <iframe id="pageFrame" sandbox="allow-scripts allow-modals allow-downloads" title="Halaman web"></iframe>
@@ -412,6 +418,12 @@ function __hostDownload(url, path, ok){
   renderDownloads();
   saveUiState();
 }
+function setExtClass(on){
+  try{
+    document.documentElement.classList.toggle('ext', !!on);
+    if(document.body) document.body.classList.toggle('ext', !!on);
+  }catch(e){}
+}
 function setFrame(url){
   startLoadProgress();
   var p = parseUrl(url);
@@ -420,6 +432,7 @@ function setFrame(url){
       frame.removeAttribute('src');
       frame.removeAttribute('srcdoc');
       externalActive = true;
+      setExtClass(true);
       externalUrl = url;
       var top = el('toolbarWrap').getBoundingClientRect().bottom;
       var sz = winSizeForHost();
@@ -438,6 +451,7 @@ function setFrame(url){
     window.ipc.postMessage('rust-maker-hide:' + top2 + '|' + sz2[0] + '|' + sz2[1]);
     lastShellTopSent = 0;
   }
+  setExtClass(false);
   frame.removeAttribute('src');
   if(p.path === '/' || p.path === ''){
     frame.srcdoc = injectNav(START_PAGE || outputDoc());
