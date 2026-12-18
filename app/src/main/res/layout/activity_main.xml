@@ -8,8 +8,10 @@
 
     <!-- Konten situs eksternal (paling bawah / lapisan pertama), dimuat
          top-level bukan iframe supaya situs yang menolak embed seperti
-         Google tetap bisa dibuka. Bounds-nya selalu selebar layar penuh
-         dan tidak pernah berubah karena panel menu. -->
+         Google tetap bisa dibuka. Lebarnya selalu selebar layar; batas
+         atasnya diberi margin tetap setinggi tab strip + toolbar oleh
+         MainActivity.applyLayout() sehingga halaman mulai tepat di
+         bawah toolbar dan tidak pernah berubah karena panel menu. -->
     <WebView
         android:id="@+id/contentWebView"
         android:layout_width="match_parent"

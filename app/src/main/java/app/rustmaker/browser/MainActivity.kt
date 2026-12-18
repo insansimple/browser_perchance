@@ -63,6 +63,12 @@ class MainActivity : Activity() {
 
     private var externalActive = false
     private var externalTopCss = 87.0
+    // Tinggi tab strip + toolbar (baseline). Konten eksternal selalu
+    // mulai tepat di bawah toolbar lewat margin atas tetap ini,
+    // terpisah dari tinggi shell yang membesar sementara (overlay)
+    // saat menu/panel terbuka — jadi halaman tidak terpotong di atas
+    // dan tidak bergeser saat panel dibuka/ditutup.
+    private var toolbarTopCss = 87.0
     private var density = 1f
     private var mobileUserAgent = ""
     private var desktopMode = false
@@ -563,7 +569,7 @@ class MainActivity : Activity() {
             setSupportZoom(false)
             javaScriptCanOpenWindowsAutomatically = true
             setSupportMultipleWindows(true)
-            userAgentString = "$userAgentString RustBrowser/1.1.3"
+            userAgentString = "$userAgentString RustBrowser/1.1.4"
         }
         webView.webViewClient = shellClient
         webView.webChromeClient = chromeClient
@@ -591,7 +597,7 @@ class MainActivity : Activity() {
             if (isAndroid26OrNewer()) {
                 safeBrowsingEnabled = true
             }
-            userAgentString = "$userAgentString RustBrowser/1.1.3"
+            userAgentString = "$userAgentString RustBrowser/1.1.4"
         }
         CookieManager.getInstance().setAcceptThirdPartyCookies(webView, true)
         mobileUserAgent = webView.settings.userAgentString
@@ -636,7 +642,10 @@ class MainActivity : Activity() {
                     val top = parts[parts.size - 3].toDoubleOrNull()
                     val url = parts.dropLast(3).joinToString("|")
                     if (!url.isBlank()) {
-                        if (top != null) externalTopCss = top
+                        if (top != null) {
+                            externalTopCss = top
+                            toolbarTopCss = top
+                        }
                         externalActive = true
                         applyLayout()
                         val fullUrl = fullUrlFromHostless(url)
@@ -647,7 +656,10 @@ class MainActivity : Activity() {
             message.startsWith("rust-maker-hide:") -> {
                 val rest = message.removePrefix("rust-maker-hide:")
                 val top = rest.split("|").firstOrNull()?.toDoubleOrNull()
-                if (top != null) externalTopCss = top
+                if (top != null) {
+                    externalTopCss = top
+                    toolbarTopCss = top
+                }
                 externalActive = false
                 applyLayout()
             }
@@ -688,10 +700,12 @@ class MainActivity : Activity() {
 
     private fun applyLayout() {
         if (!::rootLayout.isInitialized || !::shellWebView.isInitialized) return
-        // FrameLayout: konten selalu penuh satu layar di lapisan bawah,
+        // FrameLayout: konten di lapisan bawah selalu dimulai tepat di
+        // bawah tab strip + toolbar (margin atas tetap toolbarTopCss),
         // shell di lapisan atas. Mengubah tinggi shell (mis. diperluas
         // oleh rust-maker-shell: selagi menu terbuka) hanya menimpa
-        // konten sebagai overlay — halaman tidak terdorong/bergeser.
+        // konten sebagai overlay — halaman tidak terpotong di atas dan
+        // tidak terdorong/bergeser.
         val shellHeight = if (externalActive) {
             (externalTopCss * density)
                 .toInt()
@@ -704,10 +718,13 @@ class MainActivity : Activity() {
             shellHeight
         )
         contentWebView.visibility = if (externalActive) View.VISIBLE else View.GONE
+        val contentTopPx = (toolbarTopCss * density)
+            .toInt()
+            .coerceAtLeast((48 * density).toInt())
         contentWebView.layoutParams = FrameLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT,
             ViewGroup.LayoutParams.MATCH_PARENT
-        )
+        ).apply { topMargin = contentTopPx }
         rootLayout.requestLayout()
     }
 

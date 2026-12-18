@@ -23,8 +23,8 @@ android {
         applicationId = "app.rustmaker.browser"
         minSdk = 24
         targetSdk = 35
-        versionCode = 5
-        versionName = "1.1.3"
+        versionCode = 6
+        versionName = "1.1.4"
     }
 
     signingConfigs {

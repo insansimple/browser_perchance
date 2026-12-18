@@ -151,6 +151,11 @@ di-ignore: `*.keystore`, `*.jks`, `keystore.properties`, folder `signing/`).
 
 ## Riwayat
 
+v1.1.4: perbaikan bagian atas halaman yang terpotong di balik toolbar
+sejak overlay 1.1.3 — konten kini diberi margin atas tetap setinggi
+tab strip + toolbar, jadi halaman mulai tepat di bawah toolbar dan
+tetap tidak bergeser selagi menu/panel terbuka sebagai overlay.
+
 v1.1.3: menu titik tiga kini overlay murni — shell melayang transparan
 di atas konten (FrameLayout) sehingga halaman di bawahnya tidak lagi
 tergeser ke bawah selagi menu/panel terbuka.
@@ -161,6 +166,6 @@ diperluas sementara selagi panel terbuka.
 
 Repo ini adalah kelanjutan dari versi desktop (Rust + WebView2) yang
 diarsipkan di branch `desktop-windows`. Nama aplikasi sebelumnya
-"Rust Maker Browser", sekarang **RustBrowser** (v1.1.3). ID aplikasi
+"Rust Maker Browser", sekarang **RustBrowser** (v1.1.4). ID aplikasi
 (`app.rustmaker.browser`) sengaja tidak diganti agar APK baru bisa
 mengupdate APK lama.
