@@ -44,6 +44,7 @@ import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -53,6 +54,7 @@ import android.window.OnBackInvokedCallback
 import android.window.OnBackInvokedDispatcher
 import java.io.File
 import java.io.FileOutputStream
+import java.util.concurrent.ConcurrentHashMap
 import org.json.JSONObject
 
 class MainActivity : Activity() {
@@ -72,6 +74,16 @@ class MainActivity : Activity() {
     private var density = 1f
     private var mobileUserAgent = ""
     private var desktopMode = false
+    private var lastExternalUrl = ""
+
+    // Unduhan blob dari situs eksternal hanya boleh lewat bridge hostDl bila
+    // sebelumnya ada DownloadListener untuk URL blob yang persis sama
+    // (dicatat di sini, sekali pakai, kedaluwarsa 60 detik). Panggilan
+    // hostDl arbitrer dari JavaScript situs tanpa peristiwa unduhan nyata
+    // ditolak. Bridge shell (trustedShell) tidak melewati gerbang ini
+    // karena shell adalah halaman lokal terpercaya.
+    private data class PendingBlob(val filename: String, val expiresAtMs: Long)
+    private val pendingBlobs = ConcurrentHashMap<String, PendingBlob>()
 
     private var filePathCallback: ValueCallback<Array<Uri>>? = null
     private val downloadUrlsById = mutableMapOf<Long, String>()
@@ -201,12 +213,34 @@ class MainActivity : Activity() {
         }
     }
 
-    inner class DownloadBridge {
+    inner class DownloadBridge(private val trustedShell: Boolean) {
         @android.webkit.JavascriptInterface
         fun saveDataUrl(name: String?, dataUrl: String?, sourceUrl: String?) {
+            val source = sourceUrl ?: ""
+            if (!trustedShell) {
+                // Situs eksternal: wajib ada pending blob dari DownloadListener
+                // untuk URL ini (sekali pakai). Tanpa itu panggilan ditolak.
+                val pending = pendingBlobs.remove(source)
+                if (pending == null || pending.expiresAtMs < System.currentTimeMillis()) {
+                    return
+                }
+                if (dataUrl.isNullOrBlank() || dataUrl.length > MAX_DATA_URL_CHARS) {
+                    notifyHostDownload(source, "", false)
+                    return
+                }
+                // Nama file otoritatif dari DownloadListener, bukan dari JS situs.
+                Thread {
+                    saveDataUrlInBackground(pending.filename, dataUrl, source)
+                }.start()
+                return
+            }
             if (name.isNullOrBlank() || dataUrl.isNullOrBlank()) return
+            if (dataUrl.length > MAX_DATA_URL_CHARS) {
+                notifyHostDownload(source.ifBlank { name }, "", false)
+                return
+            }
             Thread {
-                saveDataUrlInBackground(name, dataUrl, sourceUrl ?: "")
+                saveDataUrlInBackground(name, dataUrl, source)
             }.start()
         }
     }
@@ -234,6 +268,49 @@ class MainActivity : Activity() {
     }
 
     private val shellClient = object : WebViewClient() {
+        // Shell browser.html dilayani dari assets lewat origin HTTPS virtual
+        // (https://appassets.androidplatform.net/assets/...) supaya WebView
+        // shell tidak perlu allowFileAccessFromFileURLs /
+        // allowUniversalAccessFromFileURLs. Hanya host & path persis ini
+        // yang dilayani; selain itu diteruskan ke jaringan seperti biasa.
+        override fun shouldInterceptRequest(
+            view: WebView?,
+            request: WebResourceRequest?
+        ): WebResourceResponse? {
+            val url = request?.url ?: return null
+            if (url.host != SHELL_HOST || !url.path.startsWith("/assets/")) return null
+            val assetPath = url.path.removePrefix("/assets/")
+            if (assetPath.isBlank() || assetPath.contains("..")) {
+                return WebResourceResponse("text/plain", "UTF-8", "".byteInputStream())
+            }
+            return try {
+                val stream = this@MainActivity.assets.open(assetPath)
+                val mime = when {
+                    assetPath.endsWith(".html") -> "text/html"
+                    assetPath.endsWith(".js") -> "application/javascript"
+                    assetPath.endsWith(".css") -> "text/css"
+                    else -> "application/octet-stream"
+                }
+                WebResourceResponse(mime, "UTF-8", stream)
+            } catch (e: Exception) {
+                WebResourceResponse("text/plain", "UTF-8", "".byteInputStream())
+            }
+        }
+
+        override fun onRenderProcessGone(
+            view: WebView?,
+            detail: WebViewClient.RenderProcessGoneDetail?
+        ): Boolean {
+            // Renderer shell mati (mis. OOM): WebView lama tidak bisa dipakai
+            // lagi, buat instance baru dan muat ulang shell.
+            runOnUiThread {
+                if (::shellWebView.isInitialized && view === shellWebView) {
+                    recreateShellWebView()
+                }
+            }
+            return true
+        }
+
         override fun onReceivedError(
             view: WebView?,
             request: WebResourceRequest?,
@@ -250,8 +327,23 @@ class MainActivity : Activity() {
     }
 
     private val contentClient = object : WebViewClient() {
+        override fun onRenderProcessGone(
+            view: WebView?,
+            detail: WebViewClient.RenderProcessGoneDetail?
+        ): Boolean {
+            // Renderer konten mati (mis. OOM di situs berat): hancurkan
+            // WebView lama, buat baru, lalu muat ulang URL terakhir.
+            runOnUiThread {
+                if (::contentWebView.isInitialized && view === contentWebView) {
+                    recreateContentWebView()
+                }
+            }
+            return true
+        }
+
         override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
             if (!url.isNullOrBlank() && isHttpUrl(url)) {
+                lastExternalUrl = url
                 this@MainActivity.notifyHostNav(url)
             }
         }
@@ -410,7 +502,7 @@ class MainActivity : Activity() {
             )
         }
 
-        shellWebView.loadUrl("file:///android_asset/browser.html")
+        shellWebView.loadUrl(SHELL_URL)
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
@@ -562,19 +654,22 @@ class MainActivity : Activity() {
             javaScriptEnabled = true
             domStorageEnabled = true
             databaseEnabled = true
-            allowFileAccess = true
-            allowContentAccess = true
-            allowFileAccessFromFileURLs = true
-            allowUniversalAccessFromFileURLs = true
+            // Shell kini dilayani dari origin HTTPS virtual lewat
+            // shouldInterceptRequest, jadi akses file universal tidak perlu
+            // dan dimatikan.
+            allowFileAccess = false
+            allowContentAccess = false
+            allowFileAccessFromFileURLs = false
+            allowUniversalAccessFromFileURLs = false
             setSupportZoom(false)
             javaScriptCanOpenWindowsAutomatically = true
             setSupportMultipleWindows(true)
-            userAgentString = "$userAgentString RustBrowser/1.1.4"
+            userAgentString = "$userAgentString RustBrowser/1.1.5"
         }
         webView.webViewClient = shellClient
         webView.webChromeClient = chromeClient
         webView.addJavascriptInterface(IpcBridge(), "ipc")
-        webView.addJavascriptInterface(DownloadBridge(), "hostDl")
+        webView.addJavascriptInterface(DownloadBridge(true), "hostDl")
         webView.addJavascriptInterface(StoreBridge(), "hostStore")
         webView.setDownloadListener(downloadListenerFor(webView))
     }
@@ -593,11 +688,13 @@ class MainActivity : Activity() {
             setDisplayZoomControls(false)
             javaScriptCanOpenWindowsAutomatically = true
             setSupportMultipleWindows(true)
-            mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+            // Konten campuran tidak pernah diizinkan; cleartext publik juga
+            // diblokir oleh network_security_config (hanya localhost/dev).
+            mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
             if (isAndroid26OrNewer()) {
                 safeBrowsingEnabled = true
             }
-            userAgentString = "$userAgentString RustBrowser/1.1.4"
+            userAgentString = "$userAgentString RustBrowser/1.1.5"
         }
         CookieManager.getInstance().setAcceptThirdPartyCookies(webView, true)
         mobileUserAgent = webView.settings.userAgentString
@@ -607,8 +704,9 @@ class MainActivity : Activity() {
         }
         webView.webViewClient = contentClient
         webView.webChromeClient = chromeClient
-        // Situs eksternal hanya diberi hostDl (unduhan blob), tanpa ipc/hostStore.
-        webView.addJavascriptInterface(DownloadBridge(), "hostDl")
+        // Situs eksternal hanya diberi hostDl (unduhan blob tergerbang
+        // pending di DownloadBridge), tanpa ipc/hostStore.
+        webView.addJavascriptInterface(DownloadBridge(false), "hostDl")
         webView.setDownloadListener(downloadListenerFor(webView))
     }
 
@@ -649,6 +747,7 @@ class MainActivity : Activity() {
                         externalActive = true
                         applyLayout()
                         val fullUrl = fullUrlFromHostless(url)
+                        lastExternalUrl = fullUrl
                         contentWebView.loadUrl(fullUrl)
                     }
                 }
@@ -695,6 +794,7 @@ class MainActivity : Activity() {
         externalActive = true
         applyLayout()
         val fullUrl = fullUrlFromHostless(url)
+        lastExternalUrl = fullUrl
         contentWebView.loadUrl(fullUrl)
     }
 
@@ -728,6 +828,51 @@ class MainActivity : Activity() {
         rootLayout.requestLayout()
     }
 
+    // Dipanggil dari onRenderProcessGone: instance WebView yang renderer-nya
+    // mati tidak bisa dipakai lagi dan harus dihancurkan lalu diganti baru.
+    private fun recreateContentWebView() {
+        if (!::rootLayout.isInitialized || !::contentWebView.isInitialized) return
+        val old = contentWebView
+        rootLayout.removeView(old)
+        old.destroy()
+        val fresh = WebView(this)
+        fresh.setBackgroundColor(0xFFFFFFFF.toInt())
+        fresh.contentDescription = "Halaman web"
+        rootLayout.addView(
+            fresh, 0,
+            FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
+        )
+        contentWebView = fresh
+        configureContentWebView(fresh)
+        applyLayout()
+        val url = lastExternalUrl
+        if (externalActive && url.isNotBlank()) fresh.loadUrl(url)
+    }
+
+    private fun recreateShellWebView() {
+        if (!::rootLayout.isInitialized || !::shellWebView.isInitialized) return
+        val old = shellWebView
+        rootLayout.removeView(old)
+        old.destroy()
+        val fresh = WebView(this)
+        fresh.setBackgroundColor(0x00000000)
+        fresh.contentDescription = "Toolbar browser"
+        rootLayout.addView(
+            fresh,
+            FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
+        )
+        shellWebView = fresh
+        configureShellWebView(fresh)
+        applyLayout()
+        fresh.loadUrl(SHELL_URL)
+    }
+
     private fun evalShell(script: String) {
         if (!::shellWebView.isInitialized) return
         runOnUiThread {
@@ -755,7 +900,20 @@ class MainActivity : Activity() {
         }
         return try {
             val intent = if (url.startsWith("intent:")) {
-                Intent.parseUri(url, Intent.URI_INTENT_SCHEME)
+                val parsed = Intent.parseUri(url, Intent.URI_INTENT_SCHEME)
+                // Jangan teruskan intent hasil parse mentah-mentah (bisa
+                // membawa extras/nested intent = intent redirection).
+                // Bangun ulang hanya dari action/data/package/component,
+                // tanpa extras apa pun. Komponen milik aplikasi ini sendiri
+                // ditolak agar tidak bisa memicu activity internal.
+                if (parsed.component?.packageName == packageName) {
+                    throw SecurityException("intent ke komponen internal ditolak")
+                }
+                Intent(parsed.action ?: Intent.ACTION_VIEW, parsed.data).apply {
+                    parsed.`package`?.let { setPackage(it) }
+                    parsed.component?.let { component = it }
+                    parsed.type?.let { type = it }
+                }
             } else {
                 Intent(Intent.ACTION_VIEW, Uri.parse(url))
             }
@@ -784,6 +942,12 @@ class MainActivity : Activity() {
             if (url.startsWith("data:")) {
                 Thread { saveDataUrlInBackground(filename, url, url) }.start()
             } else {
+                // Satu-satunya jalur sah menuju hostDl dari situs eksternal:
+                // catat pending untuk URL blob ini (sekali pakai, 60 detik).
+                pendingBlobs[url] = PendingBlob(
+                    filename,
+                    System.currentTimeMillis() + 60_000L
+                )
                 saveBlobFromWebView(source, url, filename)
             }
             return
@@ -832,13 +996,18 @@ class MainActivity : Activity() {
                 "reader.onload=function(){if(window.hostDl){window.hostDl.saveDataUrl(" +
                 "${JSONObject.quote(filename)},reader.result,${JSONObject.quote(blobUrl)});}};" +
                 "reader.readAsDataURL(b);})" +
-                ".catch(function(){});}catch(e){}})();"
+                ".catch(function(){try{if(window.hostDl){window.hostDl.saveDataUrl(" +
+                "${JSONObject.quote(filename)},'',${JSONObject.quote(blobUrl)});}}catch(e){}});}catch(e){}})();"
         runOnUiThread {
             source.evaluateJavascript(script, null)
         }
     }
 
     private fun saveDataUrlInBackground(filename: String, dataUrl: String, sourceUrl: String) {
+        if (dataUrl.length > MAX_DATA_URL_CHARS) {
+            notifyHostDownload(sourceUrl.ifBlank { filename }, "", false)
+            return
+        }
         val commaIndex = dataUrl.indexOf(',')
         if (commaIndex < 0) {
             notifyHostDownload(sourceUrl.ifBlank { filename }, "", false)
@@ -933,7 +1102,10 @@ class MainActivity : Activity() {
     private fun registerDownloadReceiver() {
         val filter = IntentFilter(DownloadManager.ACTION_DOWNLOAD_COMPLETE)
         if (isAndroid13OrNewer()) {
-            registerReceiver(downloadCompleteReceiver, filter, Context.RECEIVER_EXPORTED)
+            // ACTION_DOWNLOAD_COMPLETE adalah broadcast sistem; NOT_EXPORTED
+            // tetap menerimanya dari sistem, tapi aplikasi lain tidak bisa
+            // memalsukannya.
+            registerReceiver(downloadCompleteReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
         } else {
             registerReceiver(downloadCompleteReceiver, filter)
         }
@@ -1019,6 +1191,12 @@ class MainActivity : Activity() {
         private const val REQUEST_FILE_CHOOSER = 1001
         private const val REQUEST_NOTIFICATIONS = 1002
         private const val REQUEST_STORAGE = 1003
+        // Origin HTTPS virtual untuk shell (dilayani dari assets).
+        private const val SHELL_HOST = "appassets.androidplatform.net"
+        private const val SHELL_URL = "https://appassets.androidplatform.net/assets/browser.html"
+        // Batas data: URL (base64) untuk unduhan blob/data:; di atas ini
+        // ditolak agar tidak OOM saat decode (setara ~25 MB biner).
+        private const val MAX_DATA_URL_CHARS = 34_000_000
         private const val DESKTOP_USER_AGENT =
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36"
     }

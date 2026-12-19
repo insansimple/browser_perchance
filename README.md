@@ -46,12 +46,28 @@ Perbedaannya hanya di host-nya:
 - Unduhan `blob:`/`data:` disimpan lewat MediaStore ke folder Downloads.
 - Tautan non-HTTP (`tel:`, `mailto:`, `intent:`, market, dll.) diteruskan
   ke aplikasi terkait.
-- URL `localhost` / IP privat dibuka lewat HTTP, situs publik lewat HTTPS.
+- URL `localhost` / IP privat pengembangan dibuka lewat HTTP, situs publik
+  lewat HTTPS. Cleartext diizinkan hanya untuk host di
+  `network_security_config.xml` (localhost, 10.0.2.2, 10.0.3.2, router
+  192.168.0.1/1.1 — tambahkan IP LAN Anda sendiri di sana bila perlu);
+  konten campuran ditolak.
 - Halaman error bawaan (dengan tombol Muat ulang) bila situs tidak
   terjangkau / sertifikat SSL invalid.
-- Situs eksternal hanya diberi bridge unduhan `hostDl`; bridge kontrol
-  browser (`ipc`, `hostStore`) hanya ada di shell.
-- Minimum Android 7.0 (API 24). Situs HTTP biasa tetap boleh dibuka.
+- Situs eksternal hanya diberi bridge unduhan `hostDl` yang tergerbang:
+  panggilan dari JavaScript situs hanya diterima bila sebelumnya ada
+  peristiwa unduhan blob nyata dari WebView untuk URL yang sama (sekali
+  pakai, kedaluwarsa 60 detik, maks. ~25 MB); bridge kontrol browser
+  (`ipc`, `hostStore`) hanya ada di shell.
+- Shell dilayani dari origin HTTPS virtual
+  (`https://appassets.androidplatform.net/assets/browser.html` lewat
+  `shouldInterceptRequest`), jadi WebView shell tidak memerlukan akses
+  file universal. Backup aplikasi dimatikan (`allowBackup=false`) dan
+  receiver selesai-unduh tidak exported.
+- Bila renderer WebView mati (mis. situs berat kehabisan memori),
+  WebView yang bersangkutan dibuat ulang otomatis
+  (`onRenderProcessGone`) dan halaman dimuat ulang.
+- Minimum Android 7.0 (API 24). Situs HTTP biasa tetap boleh dibuka
+  hanya bila host-nya terdaftar di `network_security_config.xml`.
 
 ## Cara memasang (tanpa build sendiri)
 
@@ -151,6 +167,16 @@ di-ignore: `*.keystore`, `*.jks`, `keystore.properties`, folder `signing/`).
 
 ## Riwayat
 
+v1.1.5 (branch `p0-hardening`, belum dirilis ke `main`): pengerasan
+keamanan — bridge unduhan konten tergerbang pending (sekali pakai,
+batas ukuran), shell dari origin HTTPS virtual tanpa akses file
+universal, cleartext hanya localhost/host dev lewat
+`network_security_config.xml`, `allowBackup=false`, intent `intent://`
+dibangun ulang tanpa extras dan komponen internal ditolak, receiver
+unduh `NOT_EXPORTED`, serta pemulihan otomatis bila renderer WebView
+mati. Perombakan WebView per tab (state/scroll/form tidak hilang saat
+pindah tab) **belum** termasuk dan direncanakan sebagai tahap berikut.
+
 v1.1.4: perbaikan bagian atas halaman yang terpotong di balik toolbar
 sejak overlay 1.1.3 — konten kini diberi margin atas tetap setinggi
 tab strip + toolbar, jadi halaman mulai tepat di bawah toolbar dan
@@ -166,6 +192,6 @@ diperluas sementara selagi panel terbuka.
 
 Repo ini adalah kelanjutan dari versi desktop (Rust + WebView2) yang
 diarsipkan di branch `desktop-windows`. Nama aplikasi sebelumnya
-"Rust Maker Browser", sekarang **RustBrowser** (v1.1.4). ID aplikasi
+"Rust Maker Browser", sekarang **RustBrowser** (v1.1.5). ID aplikasi
 (`app.rustmaker.browser`) sengaja tidak diganti agar APK baru bisa
 mengupdate APK lama.

@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Cleartext (HTTP) hanya diizinkan untuk alamat pengembangan lokal.
+     Semua situs publik wajib HTTPS; tambahkan IP/host LAN Anda sendiri
+     di sini bila perlu mengakses perangkat di jaringan rumah/kantor. -->
+<network-security-config>
+    <domain-config cleartextTrafficPermitted="true">
+        <domain includeSubdomains="false">localhost</domain>
+        <domain includeSubdomains="false">127.0.0.1</domain>
+        <domain includeSubdomains="false">10.0.2.2</domain>
+        <!-- Host mesin di emulator Android Studio (10.0.2.2) dan
+             Genymotion (10.0.3.2). -->
+        <domain includeSubdomains="false">10.0.3.2</domain>
+        <!-- Contoh alamat router/LAN umum; ubah atau hapus sesuai jaringan. -->
+        <domain includeSubdomains="false">192.168.0.1</domain>
+        <domain includeSubdomains="false">192.168.1.1</domain>
+    </domain-config>
+    <base-config cleartextTrafficPermitted="false" />
+</network-security-config>
