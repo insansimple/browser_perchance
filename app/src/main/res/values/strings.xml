@@ -1,4 +1,34 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">RustBrowser</string>
+    <string name="allow">Izinkan</string>
+    <string name="deny">Tolak</string>
+    <string name="cancel">Batal</string>
+    <string name="site_permission_title">Izin situs</string>
+    <string name="site_permission_camera">Situs ini meminta izin menggunakan kamera.</string>
+    <string name="site_permission_microphone">Situs ini meminta izin menggunakan mikrofon.</string>
+    <string name="site_permission_camera_microphone">Situs ini meminta izin menggunakan kamera dan mikrofon.</string>
+    <string name="site_permission_location">Situs ini meminta izin lokasi Anda.</string>
+    <string name="http_auth_title">Masuk diperlukan</string>
+    <string name="username">Nama pengguna</string>
+    <string name="password">Kata sandi</string>
+    <string name="no_app_for_link">Tidak ada aplikasi untuk membuka tautan ini</string>
+    <string name="no_app_for_url">Tidak ada aplikasi untuk membuka URL ini</string>
+    <string name="download_started">Mengunduh %1$s</string>
+    <string name="download_failed_start">Unduhan gagal dimulai</string>
+    <string name="download_unsupported_type">Jenis unduhan tidak didukung</string>
+    <string name="saved_to_downloads">Tersimpan di folder Downloads</string>
+    <string name="link_copied">Tersalin</string>
+    <string name="share_page">Bagikan halaman</string>
+    <string name="open_with">Buka dengan</string>
+    <string name="share_file">Bagikan berkas</string>
+    <string name="file_not_found">Berkas tidak ditemukan</string>
+    <string name="file_not_deleted">Gagal menghapus berkas</string>
+    <string name="file_deleted">Berkas dihapus</string>
+    <string name="shell_load_failed">Gagal memuat tampilan browser</string>
+    <string name="open_web_first">Buka halaman web dulu untuk mencari teks</string>
+    <string name="print_failed">Tidak dapat mencetak halaman ini</string>
+    <string name="save_page_only_web">Simpan halaman hanya untuk situs web</string>
+    <string name="reader_only_web">Mode baca hanya untuk situs web</string>
+    <string name="reader_empty">Tidak dapat membaca isi halaman ini</string>
 </resources>

@@ -10,9 +10,14 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   build:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
 
@@ -23,13 +28,13 @@ jobs:
           java-version: '17'
           cache: gradle
 
-      - name: Setup Android SDK 35
+      - name: Setup Android SDK 36
         run: |
           SDKMANAGER="$(command -v sdkmanager || echo "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager")"
           echo "sdkmanager: $SDKMANAGER"
           "$SDKMANAGER" --version
           yes | "$SDKMANAGER" --licenses >/dev/null || true
-          "$SDKMANAGER" "platforms;android-35" "build-tools;35.0.0"
+          "$SDKMANAGER" "platforms;android-36" "build-tools;36.0.0"
 
       # Opsional: signing release hanya jalan bila secret keystore diisi.
       # Tanpa secret, APK release bertanda app-release-unsigned.apk.
@@ -52,6 +57,11 @@ jobs:
             echo "keyAlias=$ANDROID_KEY_ALIAS"
             echo "keyPassword=$ANDROID_KEY_PASSWORD"
           } > keystore.properties
+
+      - name: Unit test
+        run: |
+          chmod +x gradlew
+          ./gradlew testDebugUnitTest --stacktrace
 
       - name: Build APK debug dan release
         run: |

@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Jalur yang boleh dibagikan/dibuka dari panel unduhan (FileProvider):
+     hanya folder Downloads publik tempat unduhan disimpan. -->
+<paths>
+    <external-path name="downloads" path="Download/" />
+</paths>

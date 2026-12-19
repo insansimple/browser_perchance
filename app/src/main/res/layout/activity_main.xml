@@ -3,8 +3,7 @@
     android:id="@+id/rootLayout"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="#202124"
-    android:fitsSystemWindows="true">
+    android:background="#202124">
 
     <!-- Konten situs eksternal (paling bawah / lapisan pertama), dimuat
          top-level bukan iframe supaya situs yang menolak embed seperti

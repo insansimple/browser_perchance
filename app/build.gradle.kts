@@ -17,14 +17,14 @@ val hasReleaseSigning = releaseKeystoreProps.getProperty("storeFile") != null
 
 android {
     namespace = "app.rustmaker.browser"
-    compileSdk = 35
+    compileSdk = 36
 
     defaultConfig {
         applicationId = "app.rustmaker.browser"
         minSdk = 24
-        targetSdk = 35
-        versionCode = 7
-        versionName = "1.1.5"
+        targetSdk = 36
+        versionCode = 8
+        versionName = "1.2.0"
     }
 
     signingConfigs {
@@ -68,5 +68,11 @@ android {
 }
 
 dependencies {
-    // Sengaja tanpa dependensi eksternal: hanya framework Android + Kotlin stdlib.
+    // AndroidX minimal: ComponentActivity/ActivityResultContracts untuk file
+    // chooser, core untuk FileProvider & insets, webkit untuk
+    // WebViewAssetLoader & algorithmic darkening.
+    implementation("androidx.core:core-ktx:1.13.1")
+    implementation("androidx.activity:activity-ktx:1.9.3")
+    implementation("androidx.webkit:webkit:1.12.1")
+    testImplementation("junit:junit:4.13.2")
 }
