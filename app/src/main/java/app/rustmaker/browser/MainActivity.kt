@@ -58,6 +58,7 @@ import android.webkit.WebStorage
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.webkit.PermissionRequest
+import android.webkit.RenderProcessGoneDetail
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.LinearLayout
@@ -131,6 +132,36 @@ class MainActivity : ComponentActivity() {
     private val fileChooserLauncher =
         registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
             deliverFileChooserResult(result.resultCode, result.data)
+        }
+
+    // Izin runtime modern. ComponentActivity membuat onRequestPermissionsResult
+    // final, jadi semua permintaan izin lewat kontrak ini; pendingPermKind
+    // membedakan tujuan hasil ("web"/"geo"/"init").
+    private var pendingPermKind: String? = null
+    private val runtimePermLauncher =
+        registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { result ->
+            // Izin ditolak bukan fatal: unduhan network tetap lewat DownloadManager,
+            // hanya penyimpanan blob di Android lama yang tidak bisa dilakukan.
+            val granted = result.isNotEmpty() && result.values.all { it }
+            when (pendingPermKind) {
+                "web" -> {
+                    val pending = pendingWebPermission
+                    pendingWebPermission = null
+                    if (pending != null) {
+                        if (granted) pending.grant(pending.resources) else pending.deny()
+                    }
+                }
+                "geo" -> {
+                    val origin = pendingGeoOrigin
+                    val callback = pendingGeoCallback
+                    pendingGeoOrigin = null
+                    pendingGeoCallback = null
+                    if (origin != null && callback != null) {
+                        callback.invoke(origin, granted, granted)
+                    }
+                }
+            }
+            pendingPermKind = null
         }
 
     // Factory WebViewClient/WebChromeClient per tab (Clients.kt).
@@ -449,7 +480,7 @@ class MainActivity : ComponentActivity() {
 
         override fun onRenderProcessGone(
             view: WebView?,
-            detail: WebViewClient.RenderProcessGoneDetail?
+            detail: RenderProcessGoneDetail?
         ): Boolean {
             // Renderer shell mati (mis. OOM): WebView lama tidak bisa dipakai
             // lagi, buat instance baru dan muat ulang shell.
@@ -713,32 +744,8 @@ class MainActivity : ComponentActivity() {
         callback.onReceiveValue(results)
     }
 
-    override fun onRequestPermissionsResult(
-        requestCode: Int,
-        permissions: Array<out String>,
-        grantResults: IntArray
-    ) {
-        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
-        // Izin ditolak bukan fatal: unduhan network tetap lewat DownloadManager,
-        // hanya penyimpanan blob di Android lama yang tidak bisa dilakukan.
-        val granted = grantResults.isNotEmpty() &&
-            grantResults.all { it == PackageManager.PERMISSION_GRANTED }
-        if (requestCode == 1004) {
-            val pending = pendingWebPermission
-            pendingWebPermission = null
-            if (pending != null) {
-                if (granted) pending.grant(pending.resources) else pending.deny()
-            }
-        } else if (requestCode == 1005) {
-            val origin = pendingGeoOrigin
-            val callback = pendingGeoCallback
-            pendingGeoOrigin = null
-            pendingGeoCallback = null
-            if (origin != null && callback != null) {
-                callback.invoke(origin, granted, granted)
-            }
-        }
-    }
+    // Hasil izin runtime ditangani runtimePermLauncher (lihat atas); override
+    // onRequestPermissionsResult tidak tersedia di ComponentActivity.
 
     @Suppress("DEPRECATION")
     private fun configureShellWebView(webView: WebView) {
@@ -1226,7 +1233,8 @@ class MainActivity : ComponentActivity() {
                     request.grant(request.resources)
                 } else {
                     pendingWebPermission = request
-                    requestPermissions(needed.toTypedArray(), 1004)
+                    pendingPermKind = "web"
+                    runtimePermLauncher.launch(needed.toTypedArray())
                 }
             },
             onDeny = { request.deny() }
@@ -1250,12 +1258,12 @@ class MainActivity : ComponentActivity() {
                 } else {
                     pendingGeoOrigin = origin
                     pendingGeoCallback = callback
-                    requestPermissions(
+                    pendingPermKind = "geo"
+                    runtimePermLauncher.launch(
                         arrayOf(
                             Manifest.permission.ACCESS_FINE_LOCATION,
                             Manifest.permission.ACCESS_COARSE_LOCATION
-                        ),
-                        1005
+                        )
                     )
                 }
             },
@@ -1845,13 +1853,15 @@ class MainActivity : ComponentActivity() {
             checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) !=
             PackageManager.PERMISSION_GRANTED
         ) {
-            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), REQUEST_NOTIFICATIONS)
+            pendingPermKind = "init"
+            runtimePermLauncher.launch(arrayOf(Manifest.permission.POST_NOTIFICATIONS))
         }
         if (!isAndroid29OrNewer() &&
             checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) !=
             PackageManager.PERMISSION_GRANTED
         ) {
-            requestPermissions(arrayOf(Manifest.permission.WRITE_EXTERNAL_STORAGE), REQUEST_STORAGE)
+            pendingPermKind = "init"
+            runtimePermLauncher.launch(arrayOf(Manifest.permission.WRITE_EXTERNAL_STORAGE))
         }
     }
 
@@ -1883,8 +1893,6 @@ class MainActivity : ComponentActivity() {
 
     companion object {
         private const val REQUEST_FILE_CHOOSER = 1001
-        private const val REQUEST_NOTIFICATIONS = 1002
-        private const val REQUEST_STORAGE = 1003
         // Origin HTTPS virtual untuk shell (dilayani dari assets).
         private const val SHELL_HOST = "appassets.androidplatform.net"
         private const val SHELL_URL = "https://appassets.androidplatform.net/assets/browser.html"

@@ -6,6 +6,7 @@ import android.os.Message
 import android.util.Base64
 import android.webkit.GeolocationPermissions
 import android.webkit.PermissionRequest
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.SslErrorHandler
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
@@ -28,7 +29,7 @@ internal class TabWebViewClients(private val activity: MainActivity) {
     fun contentClient(hostTabId: Int): WebViewClient = object : WebViewClient() {
         override fun onRenderProcessGone(
             view: WebView?,
-            detail: WebViewClient.RenderProcessGoneDetail?
+            detail: RenderProcessGoneDetail?
         ): Boolean {
             // Renderer tab ini mati: instance lama harus dihancurkan dan
             // diganti baru oleh activity.
